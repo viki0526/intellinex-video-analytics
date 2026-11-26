@@ -1,0 +1,479 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PPE ground truth review</title>
+  <style>
+    :root { color-scheme: light; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: #18232f; background: #eef1f5; }
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    button, select, textarea { font: inherit; }
+    button, select { min-height: 36px; border: 1px solid #c9d1db; border-radius: 6px; background: white; color: #25364a; padding: 7px 10px; }
+    button { cursor: pointer; font-weight: 550; }
+    button:hover { background: #edf4fc; }
+    button:disabled, select:disabled { opacity: .5; cursor: default; }
+    button.primary { background: #176642; color: white; border-color: #176642; }
+    button.primary:hover { background: #105537; }
+    button.active { background: #e3f2ea; border-color: #176642; color: #145f3d; }
+    button.danger { color: #a12c2c; }
+    button:focus-visible, select:focus-visible, textarea:focus-visible { outline: 3px solid #70aafa; outline-offset: 2px; }
+    header { background: white; border-bottom: 1px solid #d7dee7; padding: 16px 22px; display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+    h1 { font-size: 19px; margin: 0 0 5px; letter-spacing: -.3px; }
+    .muted { color: #617084; font-size: 13px; }
+    #progress { font-variant-numeric: tabular-nums; }
+    .navigation { background: white; padding: 12px 22px; display: flex; align-items: center; gap: 9px; border-bottom: 1px solid #d7dee7; }
+    #imageChoice { flex: 1; min-width: 0; max-width: 850px; }
+    .workspace { display: grid; grid-template-columns: minmax(0, 1fr) 330px; gap: 16px; padding: 16px 22px 22px; }
+    .viewer, aside { background: white; border: 1px solid #d7dee7; border-radius: 8px; min-width: 0; }
+    .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px; border-bottom: 1px solid #d7dee7; }
+    .toolbar .spacer { flex: 1; }
+    .toggle { display: flex; align-items: center; gap: 6px; font-size: 13px; }
+    .toggle input { accent-color: #176642; }
+    #viewport { height: min(72vh, 950px); min-height: 330px; overflow: auto; background: #18202b; position: relative; }
+    #canvas { display: block; touch-action: none; cursor: crosshair; }
+    .image-info { padding: 11px 13px; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; font-size: 12px; color: #617084; }
+    aside { padding: 16px; display: flex; flex-direction: column; gap: 12px; align-self: start; }
+    h2 { font-size: 15px; margin: 0; }
+    .status-row { display: flex; justify-content: space-between; gap: 8px; align-items: center; }
+    #reviewState { font-size: 12px; border-radius: 4px; background: #edf1f6; padding: 5px 8px; }
+    #reviewState[data-status="reviewed"] { background: #e3f2ea; color: #145f3d; }
+    #reviewState[data-status="excluded"] { background: #fff1e0; color: #8a4d10; }
+    #saveState { min-height: 18px; font-size: 12px; color: #617084; }
+    .field { display: grid; gap: 5px; font-size: 13px; font-weight: 550; }
+    #newClass { width: 100%; }
+    #boxList { display: flex; flex-direction: column; gap: 5px; max-height: 31vh; overflow: auto; }
+    .box-row { display: grid; grid-template-columns: 34px minmax(0, 1fr) 33px; gap: 5px; padding: 3px; border: 1px solid transparent; border-radius: 6px; }
+    .box-row.selected { background: #edf8f2; border-color: #70b99a; }
+    .box-row button, .box-row select { min-height: 32px; padding: 4px; font-size: 13px; }
+    .box-row select { width: 100%; }
+    textarea { width: 100%; resize: vertical; min-height: 70px; border: 1px solid #c9d1db; border-radius: 6px; padding: 8px; font-size: 13px; font-weight: 400; }
+    .actions { display: grid; gap: 8px; }
+    .small-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
+    .small-actions button { font-size: 12px; }
+    details { border-top: 1px solid #e0e5ec; padding-top: 11px; font-size: 12px; line-height: 1.55; color: #526176; }
+    summary { cursor: pointer; font-weight: 600; color: #263a52; }
+    details p { margin: 8px 0; }
+    kbd { font-family: inherit; font-size: 11px; background: #edf1f6; border: 1px solid #d5dde6; border-radius: 3px; padding: 1px 4px; }
+    #error { display: none; margin: 12px 22px 0; padding: 12px; background: #ffefee; color: #982c2c; border: 1px solid #edb9b5; border-radius: 6px; font-size: 14px; white-space: pre-wrap; }
+    #error.visible { display: block; }
+    #empty { display: none; padding: 24px; }
+    @media (max-width: 950px) { .workspace { grid-template-columns: 1fr; } aside { display: grid; grid-template-columns: 1fr 1fr; } aside > .status-row, aside > #saveState, aside > details { grid-column: 1 / -1; } #viewport { height: 55vh; } }
+    @media (max-width: 600px) { header, .navigation { padding: 12px; flex-wrap: wrap; } .workspace { padding: 12px; } #imageChoice { flex-basis: 100%; order: 4; } aside { display: flex; } }
+  </style>
+</head>
+<body>
+  <header>
+    <div><h1>Review ground truth</h1><div class="muted">Correct the draft boxes and labels, then mark each image reviewed.</div></div>
+    <div id="progress" class="muted" aria-live="polite">Loading dataset…</div>
+  </header>
+  <div id="error" role="alert"></div>
+  <nav class="navigation" aria-label="Image navigation">
+    <button id="previous" type="button">← Previous</button>
+    <button id="next" type="button">Next →</button>
+    <select id="filter" aria-label="Filter images">
+      <option value="all">All images</option><option value="draft">Needs review</option>
+      <option value="reviewed">Reviewed</option><option value="excluded">Excluded</option>
+    </select>
+    <select id="imageChoice" aria-label="Choose image"></select>
+  </nav>
+  <div id="empty">No images are available in this dataset.</div>
+  <main class="workspace" id="workspace">
+    <section class="viewer" aria-label="Image annotation viewer">
+      <div class="toolbar">
+        <button id="selectTool" type="button" class="active">Select / move</button>
+        <button id="drawTool" type="button">Draw box</button>
+        <button id="undo" type="button" disabled>Undo</button>
+        <label class="toggle"><input id="showTruth" type="checkbox" checked>Labels</label>
+        <label class="toggle"><input id="showPredictions" type="checkbox">Original predictions</label>
+        <div class="spacer"></div>
+        <button id="zoomOut" type="button" aria-label="Zoom out">−</button>
+        <button id="fit" type="button">Fit</button>
+        <button id="zoomIn" type="button" aria-label="Zoom in">+</button>
+        <span id="zoomValue" class="muted"></span>
+      </div>
+      <div id="viewport"><canvas id="canvas" aria-label="Draw and edit boxes on the image"></canvas></div>
+      <div class="image-info"><span id="imageInfo"></span><span>Green · editable labels &nbsp; Purple · model predictions</span></div>
+    </section>
+    <aside aria-label="Ground truth controls">
+      <div class="status-row"><h2 id="boxCount">Labels</h2><span id="reviewState">Draft</span></div>
+      <div id="saveState" role="status" aria-live="polite"></div>
+      <label class="field">Class for new boxes<select id="newClass"></select></label>
+      <div id="boxList" aria-label="Annotation list"></div>
+      <label class="field">Review notes<textarea id="notes" placeholder="Describe unclear objects or why an image is excluded."></textarea></label>
+      <div class="actions">
+        <button id="reviewNext" type="button" class="primary">Mark reviewed &amp; next</button>
+        <div class="small-actions"><button id="saveDraft" type="button">Save draft</button><button id="review" type="button">Mark reviewed</button></div>
+        <button id="exclude" type="button" class="danger">Exclude image from evaluation</button>
+      </div>
+      <details open>
+        <summary>Labelling guide</summary>
+        <p>Check every visible target object and add anything the model missed. Delete false detections. A reviewed image with zero boxes means it has no target objects.</p>
+        <p>Use a head box for <strong>no-helmet</strong>, a torso box for <strong>no-vest</strong>, and a visible foot or footwear box for <strong>no-shoes</strong>. Shoes means protective work footwear.</p>
+        <p>Hidden or unclear PPE stays unknown. Keep an ambiguous image as a draft or exclude it with a note when you cannot fully annotate the target objects.</p>
+        <p>Select a box to move it or drag its corner handles. Choose its class in the label list. Zoom in for small objects and scroll the image to pan.</p>
+        <p><kbd>N</kbd> draw box · <kbd>Esc</kbd> select · <kbd>Delete</kbd> delete selected · <kbd>←</kbd>/<kbd>→</kbd> previous/next · <kbd>Ctrl/Cmd S</kbd> save draft · <kbd>Shift Enter</kbd> reviewed &amp; next.</p>
+        <p>Navigation saves edited drafts. Changing a reviewed label returns the image to draft until you confirm it again.</p>
+      </details>
+    </aside>
+  </main>
+  <script>
+    'use strict';
+    const $ = (id) => document.getElementById(id);
+    const canvas = $('canvas');
+    const context = canvas.getContext('2d');
+    const viewport = $('viewport');
+    let dataset = {classes: [], images: []};
+    let current = null;
+    let working = null;
+    let picture = null;
+    let selected = -1;
+    let tool = 'select';
+    let zoom = 1;
+    let fitMode = true;
+    let dirty = false;
+    let busy = false;
+    let drag = null;
+    let history = [];
+
+    const clone = (value) => JSON.parse(JSON.stringify(value));
+    const clamp = (value, minimum = 0, maximum = 1) => Math.max(minimum, Math.min(maximum, value));
+    function showError(message = '') {
+      $('error').textContent = message;
+      $('error').classList.toggle('visible', Boolean(message));
+    }
+    function setBusy(value) {
+      busy = value;
+      for (const id of ['previous', 'next', 'imageChoice', 'filter', 'saveDraft', 'review', 'reviewNext', 'exclude']) {
+        $(id).disabled = value || !current;
+      }
+      $('notes').disabled = value;
+      for (const element of $('boxList').querySelectorAll('button, select')) element.disabled = value;
+    }
+    function classOptions(select, value) {
+      select.replaceChildren();
+      for (const label of dataset.classes) {
+        const option = document.createElement('option');
+        option.value = label;
+        option.textContent = label;
+        select.append(option);
+      }
+      select.value = value || dataset.classes[0];
+    }
+    function filteredImages() {
+      const filter = $('filter').value;
+      return dataset.images.filter((image) => filter === 'all' || image.ground_truth.status === filter);
+    }
+    function updateNavigation() {
+      const reviewed = dataset.images.filter((image) => image.ground_truth.status === 'reviewed').length;
+      const excluded = dataset.images.filter((image) => image.ground_truth.status === 'excluded').length;
+      $('progress').textContent = `${reviewed} / ${dataset.images.length} reviewed · ${excluded} excluded`;
+      const images = filteredImages();
+      if (current && !images.some((image) => image.id === current.id)) images.unshift(current);
+      $('imageChoice').replaceChildren();
+      for (const image of images) {
+        const option = document.createElement('option');
+        option.value = image.id;
+        option.textContent = `${image.camera_id} · ${image.captured_at_singapore || image.id.slice(0, 12)} · ${image.ground_truth.status}`;
+        $('imageChoice').append(option);
+      }
+      if (current) $('imageChoice').value = current.id;
+    }
+    function refreshState(message) {
+      if (!working) return;
+      const state = working.status;
+      $('reviewState').textContent = state === 'reviewed' ? 'Reviewed' : state === 'excluded' ? 'Excluded' : 'Draft';
+      $('reviewState').dataset.status = state;
+      $('saveState').textContent = message || (dirty ? 'Unsaved changes' : 'Saved');
+      $('undo').disabled = !history.length || busy;
+      $('boxCount').textContent = `${working.annotations.length} labels`;
+    }
+    function remember() {
+      history.push(clone(working));
+      if (history.length > 30) history.shift();
+    }
+    function edited() {
+      working.status = 'draft';
+      dirty = true;
+      refreshState();
+    }
+    function setTool(value) {
+      tool = value;
+      $('selectTool').classList.toggle('active', value === 'select');
+      $('drawTool').classList.toggle('active', value === 'draw');
+      canvas.style.cursor = value === 'draw' ? 'crosshair' : 'default';
+    }
+    function renderLabels() {
+      $('boxList').replaceChildren();
+      working.annotations.forEach((annotation, index) => {
+        const row = document.createElement('div');
+        row.className = `box-row${index === selected ? ' selected' : ''}`;
+        const choose = document.createElement('button');
+        choose.textContent = String(index + 1);
+        choose.title = `Select box ${index + 1}`;
+        choose.onclick = () => { selected = index; setTool('select'); renderLabels(); paint(); };
+        const label = document.createElement('select');
+        label.setAttribute('aria-label', `Class for box ${index + 1}`);
+        classOptions(label, annotation.label);
+        label.onchange = () => {
+          if (busy) { label.value = annotation.label; return; }
+          remember(); annotation.label = label.value; selected = index; edited(); paint();
+        };
+        const remove = document.createElement('button');
+        remove.textContent = '×';
+        remove.className = 'danger';
+        remove.setAttribute('aria-label', `Delete box ${index + 1}`);
+        remove.onclick = () => deleteBox(index);
+        row.append(choose, label, remove);
+        $('boxList').append(row);
+      });
+      refreshState();
+    }
+    function deleteBox(index) {
+      if (busy || index < 0 || !working.annotations[index]) return;
+      remember(); working.annotations.splice(index, 1); selected = -1; edited(); renderLabels(); paint();
+    }
+    function boxPixels(box) {
+      return [box[0] * canvas.width, box[1] * canvas.height, box[2] * canvas.width, box[3] * canvas.height];
+    }
+    function paintBox(annotation, color, isSelected, caption, dashed = false) {
+      const [left, top, right, bottom] = boxPixels(annotation.box);
+      context.strokeStyle = color;
+      context.lineWidth = (isSelected ? 3 : 1.7) / zoom;
+      context.setLineDash(dashed ? [6 / zoom, 4 / zoom] : []);
+      context.strokeRect(left, top, right - left, bottom - top);
+      context.setLineDash([]);
+      context.font = `${12 / zoom}px -apple-system, BlinkMacSystemFont, sans-serif`;
+      const textWidth = context.measureText(caption).width;
+      const labelX = Math.min(left, Math.max(0, canvas.width - textWidth - 8 / zoom));
+      const labelY = Math.max(17 / zoom, top);
+      context.fillStyle = color;
+      context.fillRect(labelX, labelY - 17 / zoom, textWidth + 8 / zoom, 17 / zoom);
+      context.fillStyle = '#ffffff';
+      context.fillText(caption, labelX + 4 / zoom, labelY - 4 / zoom);
+      if (isSelected) {
+        for (const [x, y] of [[left, top], [right, top], [right, bottom], [left, bottom]]) {
+          context.fillStyle = '#ffffff';
+          context.fillRect(x - 4 / zoom, y - 4 / zoom, 8 / zoom, 8 / zoom);
+          context.strokeRect(x - 4 / zoom, y - 4 / zoom, 8 / zoom, 8 / zoom);
+        }
+      }
+    }
+    function paint() {
+      if (!picture || !working) return;
+      context.clearRect(0, 0, canvas.width, canvas.height);
+      context.drawImage(picture, 0, 0);
+      if ($('showPredictions').checked) {
+        for (const prediction of current.predictions) {
+          paintBox(prediction, '#a044d3', false, `${prediction.label} ${Math.round(prediction.confidence * 100)}%`, true);
+        }
+      }
+      if ($('showTruth').checked) {
+        working.annotations.forEach((annotation, index) => {
+          paintBox(annotation, '#178250', index === selected, `${index + 1} ${annotation.label}`);
+        });
+      }
+    }
+    function setZoom(value, fit = false) {
+      if (!picture) return;
+      const centerX = (viewport.scrollLeft + viewport.clientWidth / 2) / (canvas.width * zoom);
+      const centerY = (viewport.scrollTop + viewport.clientHeight / 2) / (canvas.height * zoom);
+      zoom = clamp(value, .08, 4);
+      fitMode = fit;
+      canvas.style.width = `${canvas.width * zoom}px`;
+      canvas.style.height = `${canvas.height * zoom}px`;
+      $('zoomValue').textContent = `${Math.round(zoom * 100)}%`;
+      viewport.scrollLeft = centerX * canvas.width * zoom - viewport.clientWidth / 2;
+      viewport.scrollTop = centerY * canvas.height * zoom - viewport.clientHeight / 2;
+      paint();
+    }
+    function fitImage() {
+      if (!picture) return;
+      setZoom(Math.min((viewport.clientWidth - 2) / canvas.width, (viewport.clientHeight - 2) / canvas.height), true);
+      viewport.scrollLeft = viewport.scrollTop = 0;
+    }
+    async function save(status = working.status) {
+      if (!current) return;
+      const response = await fetch(`/api/labels/${current.id}`, {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({status, annotations: working.annotations, notes: working.notes, revision: working.revision})
+      });
+      const body = await response.json();
+      if (!response.ok) {
+        if (response.status === 409) throw new Error('This image changed in another tab. Your unsaved edits remain here. Resolve the other tab before reloading this page.');
+        throw new Error(body.error || body.detail || 'Could not save labels. Your edits remain on this page.');
+      }
+      working = clone(body.ground_truth || body);
+      current.ground_truth = clone(working);
+      dirty = false;
+      updateNavigation();
+      renderLabels();
+      refreshState('Saved');
+    }
+    async function loadImage(id) {
+      if (busy || !id) return;
+      setBusy(true);
+      showError();
+      try {
+        if (dirty) await save('draft');
+        const candidate = dataset.images.find((image) => image.id === id);
+        if (!candidate) throw new Error('Image is unavailable.');
+        const loaded = await new Promise((resolve, reject) => {
+          const image = new Image();
+          image.onload = () => resolve(image);
+          image.onerror = () => reject(new Error('Could not load this image. Check that the original plain.jpg exists.'));
+          image.src = candidate.image_url || `/images/${candidate.id}`;
+        });
+        current = candidate;
+        working = clone(current.ground_truth);
+        working.annotations ||= [];
+        working.notes ||= '';
+        working.revision ||= 0;
+        picture = loaded;
+        canvas.width = loaded.naturalWidth;
+        canvas.height = loaded.naturalHeight;
+        selected = -1; history = []; dirty = false; drag = null;
+        $('notes').value = working.notes;
+        $('imageInfo').textContent = `${current.camera_id} · ${current.captured_at_singapore || ''} · ${canvas.width} × ${canvas.height}`;
+        setTool('select');
+        updateNavigation(); renderLabels(); fitImage();
+      } catch (error) {
+        showError(error.message);
+        if (current) $('imageChoice').value = current.id;
+      } finally { setBusy(false); refreshState(); }
+    }
+    function neighbor(direction) {
+      const images = filteredImages();
+      const index = images.findIndex((image) => current && image.id === current.id);
+      if (index < 0) return images[direction > 0 ? 0 : images.length - 1]?.id;
+      return images[index + direction]?.id;
+    }
+    async function saveAction(status, advance = false) {
+      if (busy || !current) return;
+      const nextId = advance ? neighbor(1) : null;
+      setBusy(true); showError();
+      try { await save(status); }
+      catch (error) { showError(error.message); setBusy(false); return; }
+      setBusy(false);
+      if (nextId) await loadImage(nextId);
+      else if (advance) refreshState('Saved. You reached the end of this image list.');
+    }
+    function point(event) {
+      const rect = canvas.getBoundingClientRect();
+      return [clamp((event.clientX - rect.left) / rect.width), clamp((event.clientY - rect.top) / rect.height)];
+    }
+    function hitCorner(box, p) {
+      const corners = [[box[0], box[1]], [box[2], box[1]], [box[2], box[3]], [box[0], box[3]]];
+      return corners.findIndex(([x, y]) => Math.abs(x - p[0]) * canvas.width * zoom <= 9 && Math.abs(y - p[1]) * canvas.height * zoom <= 9);
+    }
+    canvas.addEventListener('pointerdown', (event) => {
+      if (busy || !working || event.button !== 0 || !$('showTruth').checked) return;
+      event.preventDefault();
+      const p = point(event);
+      const before = clone(working);
+      if (tool === 'draw') {
+        selected = working.annotations.length;
+        working.annotations.push({label: $('newClass').value, box: [...p, ...p]});
+        drag = {kind: 'draw', start: p, before};
+      } else {
+        const corner = selected >= 0 ? hitCorner(working.annotations[selected].box, p) : -1;
+        if (corner >= 0) drag = {kind: 'resize', start: p, corner, box: [...working.annotations[selected].box], before};
+        else {
+          selected = working.annotations.findLastIndex((annotation) => {
+            const b = annotation.box;
+            return b[0] <= p[0] && p[0] <= b[2] && b[1] <= p[1] && p[1] <= b[3];
+          });
+          if (selected >= 0) drag = {kind: 'move', start: p, box: [...working.annotations[selected].box], before};
+        }
+      }
+      if (drag) canvas.setPointerCapture(event.pointerId);
+      renderLabels(); paint();
+    });
+    canvas.addEventListener('pointermove', (event) => {
+      if (!drag) return;
+      const p = point(event);
+      let box;
+      if (drag.kind === 'draw') {
+        box = [Math.min(drag.start[0], p[0]), Math.min(drag.start[1], p[1]), Math.max(drag.start[0], p[0]), Math.max(drag.start[1], p[1])];
+      } else if (drag.kind === 'move') {
+        const dx = clamp(p[0] - drag.start[0], -drag.box[0], 1 - drag.box[2]);
+        const dy = clamp(p[1] - drag.start[1], -drag.box[1], 1 - drag.box[3]);
+        box = [drag.box[0] + dx, drag.box[1] + dy, drag.box[2] + dx, drag.box[3] + dy];
+      } else {
+        const opposite = [[drag.box[2], drag.box[3]], [drag.box[0], drag.box[3]], [drag.box[0], drag.box[1]], [drag.box[2], drag.box[1]]][drag.corner];
+        box = [Math.min(opposite[0], p[0]), Math.min(opposite[1], p[1]), Math.max(opposite[0], p[0]), Math.max(opposite[1], p[1])];
+      }
+      working.annotations[selected].box = box;
+      paint();
+    });
+    function endDrag(cancelled = false) {
+      if (!drag) return;
+      const before = drag.before;
+      const box = working.annotations[selected].box;
+      const tooSmall = (box[2] - box[0]) * canvas.width < 2 || (box[3] - box[1]) * canvas.height < 2;
+      if (cancelled || tooSmall) { working = before; selected = -1; }
+      else if (JSON.stringify(before.annotations) !== JSON.stringify(working.annotations)) {
+        history.push(before);
+        if (history.length > 30) history.shift();
+        edited();
+      }
+      drag = null;
+      setTool('select'); renderLabels(); paint();
+    }
+    canvas.addEventListener('pointerup', () => endDrag());
+    canvas.addEventListener('pointercancel', () => endDrag(true));
+    $('previous').onclick = () => loadImage(neighbor(-1));
+    $('next').onclick = () => loadImage(neighbor(1));
+    $('imageChoice').onchange = (event) => loadImage(event.target.value);
+    $('filter').onchange = () => { updateNavigation(); const first = filteredImages()[0]; if (first) loadImage(first.id); };
+    $('selectTool').onclick = () => setTool('select');
+    $('drawTool').onclick = () => { $('showTruth').checked = true; setTool('draw'); paint(); };
+    $('showTruth').onchange = paint;
+    $('showPredictions').onchange = paint;
+    $('zoomIn').onclick = () => setZoom(zoom * 1.3);
+    $('zoomOut').onclick = () => setZoom(zoom / 1.3);
+    $('fit').onclick = fitImage;
+    $('undo').onclick = () => {
+      if (busy || !history.length) return;
+      const revision = working.revision;
+      working = history.pop(); working.revision = revision;
+      selected = -1; $('notes').value = working.notes;
+      edited(); renderLabels(); paint();
+    };
+    $('notes').oninput = () => { if (working) { working.notes = $('notes').value; edited(); } };
+    $('saveDraft').onclick = () => saveAction('draft');
+    $('review').onclick = () => saveAction('reviewed');
+    $('reviewNext').onclick = () => saveAction('reviewed', true);
+    $('exclude').onclick = () => saveAction('excluded', true);
+    window.addEventListener('resize', () => { if (fitMode) fitImage(); });
+    window.addEventListener('beforeunload', (event) => { if (dirty) { event.preventDefault(); event.returnValue = ''; } });
+    document.addEventListener('keydown', (event) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+        event.preventDefault(); saveAction('draft'); return;
+      }
+      if (['INPUT', 'TEXTAREA', 'SELECT'].includes(event.target.tagName) || busy || !current) return;
+      if (event.key === 'ArrowLeft') { event.preventDefault(); loadImage(neighbor(-1)); }
+      if (event.key === 'ArrowRight') { event.preventDefault(); loadImage(neighbor(1)); }
+      if (event.key.toLowerCase() === 'n') $('drawTool').click();
+      if (event.key === 'Escape') { endDrag(true); setTool('select'); }
+      if (event.key === 'Delete' || event.key === 'Backspace') { event.preventDefault(); deleteBox(selected); }
+      if (event.shiftKey && event.key === 'Enter') { event.preventDefault(); saveAction('reviewed', true); }
+    });
+    async function initialize() {
+      try {
+        const response = await fetch('/api/dataset');
+        if (!response.ok) throw new Error('Could not load the dataset. Check the reviewer terminal log.');
+        dataset = await response.json();
+        classOptions($('newClass'), dataset.classes.includes('person') ? 'person' : dataset.classes[0]);
+        updateNavigation();
+        if (!dataset.images.length) {
+          $('workspace').hidden = true; $('empty').style.display = 'block';
+          setBusy(true); return;
+        }
+        await loadImage((dataset.images.find((image) => image.ground_truth.status === 'draft') || dataset.images[0]).id);
+      } catch (error) { showError(error.message); }
+    }
+    initialize();
+  </script>
+</body>
+</html>

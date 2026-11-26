@@ -1,0 +1,23 @@
+{
+  "file": "ppe.onnx",
+  "sha256": "31cc75a48b44248a7a374a6a0c10a15bc199dd819dbc91182479dd708f3bf9bc",
+  "size_bytes": 12686987,
+  "architecture": "YOLOv8n",
+  "publisher": "Hoseiur/yolo-ppe-compliance",
+  "repository_url": "https://github.com/Hoseiur/yolo-ppe-compliance",
+  "revision": "ce38de9cdd47170881b79ecedbee0f7c2d3191de",
+  "download_url": "https://raw.githubusercontent.com/Hoseiur/yolo-ppe-compliance/ce38de9cdd47170881b79ecedbee0f7c2d3191de/runs/detect/yolo_retail_cpu/runs/v8n_SGD/weights/best.onnx",
+  "repository_license": "GPL-3.0",
+  "onnx_metadata_license": "AGPL-3.0 License (https://ultralytics.com/license)",
+  "input_shape": [1, 3, 416, 416],
+  "output_shape": [1, 16, 3549],
+  "model_labels": ["helmet", "gloves", "vest", "boots", "goggles", "Person", "no_helmet", "no_goggle", "no_gloves", "no_boots", "forklift", "no_vest"],
+  "canonical_labels": ["helmet", "gloves", "vest", "shoes", "goggles", "person", "no-helmet", "no-goggle", "no-gloves", "no-shoes", "forklift", "no-vest"],
+  "footwear_definition": "shoes denotes protective work boots or work shoes. no-shoes denotes a visible foot or footwear without protective work footwear. Ordinary non-protective shoes can receive no-shoes. Hidden feet do not establish missing footwear.",
+  "dataset_reference": "https://docs.ultralytics.com/datasets/detect/construction-ppe",
+  "limitations": [
+    "Publisher describes training on 40 percent of the dataset for 10 epochs and reports that the model was still improving.",
+    "Publisher reports no_boots AP50 of 0.3186 and recall of 0.3539 on the validation split. These are publisher measurements, not measurements on these cameras.",
+    "All output labels are model predictions for subsequent human review. Missing model detections do not establish missing PPE or ground truth."
+  ]
+}

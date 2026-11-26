@@ -1,0 +1,5 @@
+config.json
+*.lock
+runs/
+models/*.onnx
+evaluation/

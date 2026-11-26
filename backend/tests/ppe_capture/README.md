@@ -1,0 +1,102 @@
+# Standalone PPE dataset capture
+
+Fill in `config.json`, then run from the repository root. The existing `.venv` has the dependencies. The supplied model is downloaded in `models/ppe.onnx`.
+
+```bash
+.venv/bin/python backend/tests/ppe_capture/capture.py --background
+```
+
+The command prints the process ID, run folder and log path. Run without `--background` for a visible terminal. Add `--duration 3600` to stop after one hour. The default runs until stopped. Each camera reconnects after stream failures with delays of 2, 4, 8, 16 and at most 30 seconds. A successful frame resets the delay. Logs use UTC and include camera IDs.
+
+Each entry in `cameras` needs a unique `id`, its `rtsp_url`, and one or more `rois`. Duplicate the provided camera entry to add streams. An RTSP URL can also use an environment variable, for example `"rtsp_url": "env:CAMERA_1_RTSP"`. Local configuration, recordings and model binaries are gitignored. `config.example.json` is a clean configuration template.
+
+ROI vertices are normalized `[x, y]` coordinates between 0 and 1. The supplied polygon covers the whole image. A person qualifies when the bottom-center of their bounding box lies inside or on the polygon boundary. Replace the polygon with the ROI coordinates you want for that camera.
+
+The defaults evaluate one fresh frame per camera every 5 seconds, retain predictions with confidence at least 0.25, and require at least one person with confidence at least 0.35 inside an ROI to save a pair. The interval and thresholds are configurable. Sampling slows if inference takes longer than the interval. Capture keeps draining streams between samples. One shared model runs with two ONNX CPU threads. The collector accesses cameras directly and uses local image files and JSON.
+
+Every qualifying frame is eligible regardless of helmet, vest or footwear predictions. Saved predictions include all detected classes across the full image, positive and negative, with their confidence and boxes. `roi_people` identifies the people that caused the image to be saved. No ROI polygon is drawn on either image.
+
+Each capture creates this directory structure.
+
+```text
+runs/<run timestamp in UTC>/
+  capture.log
+  run.json
+  camera_1/
+    status.json
+    20261125T030405_123456Z_<unique suffix>/
+      plain.jpg
+      annotated.jpg
+      labels.json
+```
+
+`plain.jpg` and `annotated.jpg` come from the same full-resolution frame. The plain file is a JPEG at quality 95. The annotated file adds all predicted boxes, class names and confidence scores to that frame. The folder timestamp includes microseconds. `labels.json` also stores `captured_at_utc`, `captured_at_singapore`, the connection session and frame index. Timestamps record receipt at the collector. The camera's original exposure timestamp is unavailable through this capture interface.
+
+`run.json` records model checksum, original classes, normalized classes, provenance, ROI settings and thresholds. `labels.json` stores each prediction's `class_id`, `model_label`, normalized `label`, `confidence`, normalized `box` in `[left, top, right, bottom]` order, and pixel `bbox_xyxy`. The full triplet is published by renaming its temporary folder after all three files are written. Ignore dot-prefixed `.partial` folders if the process was forcibly killed during a write.
+
+The model predicts `person`, `helmet`, `no-helmet`, `vest`, `no-vest`, `shoes`, `no-shoes`, `gloves`, `no-gloves`, `goggles`, `no-goggle`, and `forklift`. The `shoes` and `no-shoes` names map to the trained `boots` and `no_boots` classes. They refer to protective work footwear. Ordinary footwear can receive `no-shoes`. A missing prediction stays unknown. All saved labels are predictions for manual review.
+
+This experiment uses a separate 12-class YOLOv8n model because the app's current model has no explicit missing-footwear class. The publisher reports limited training and modest missing-PPE accuracy. Its performance on your cameras needs evaluation. The pinned download, SHA-256 and license information are in `models/model.json`. [Model publisher](https://github.com/Hoseiur/yolo-ppe-compliance/tree/ce38de9cdd47170881b79ecedbee0f7c2d3191de)
+
+For manual ground truth, edit `ground_truth.annotations` in each `labels.json` and mark its status `labelled` when review is complete. Each annotation can use this structure, with normalized coordinates referring to `plain.jpg`.
+
+```json
+{
+  "label": "no-helmet",
+  "box": [0.20, 0.10, 0.26, 0.18]
+}
+```
+
+Label all relevant visible objects in the image, including missed predictions, and use `ground_truth.notes` for ambiguity. The original `detections` array preserves the model output for comparison. Notebook evaluation can load the saved samples using the example below.
+
+```python
+import json
+from pathlib import Path
+
+run = Path("backend/tests/ppe_capture/runs/<run timestamp in UTC>")
+samples = [json.loads(path.read_text()) for path in run.glob("*/*/labels.json")]
+```
+
+Use the printed log path to follow progress and the printed process ID to stop gracefully.
+
+```bash
+tail -f <run-folder>/capture.log
+kill -TERM <process-id>
+```
+
+The collector writes a per-camera `status.json` with sampled and saved counts. Frames without a qualifying person only update these counts. Filesystem or model failures stop the collector and report an error. Only one collector can run for a given configuration file at a time. Streams begin after you supply their URLs and run the command.
+
+## Review captured images and evaluate the model
+
+The evaluation workflow uses the plain JPEGs in your run folders. Preparation reruns the model on every saved image and creates draft boxes for manual correction. The dataset is a snapshot of files present when preparation starts. Run these commands from the repository root.
+
+```bash
+.venv/bin/python backend/tests/ppe_capture/evaluate.py prepare
+.venv/bin/python backend/tests/ppe_capture/evaluate.py review
+```
+
+Open [the local reviewer](http://127.0.0.1:8765). Correct classes in the right-hand list, delete false boxes, draw missing objects and drag box corners to resize. Use zoom for small heads and footwear. Toggle the original predictions to compare with your edits. After checking every relevant object in a full image, click **Mark reviewed & next**. **Save draft** keeps unfinished work. **Exclude image from evaluation** skips frames you cannot annotate confidently. Navigation saves edited drafts, and the reviewer resumes at the first draft on reload. The labelling guide and keyboard shortcuts are on the page.
+
+The workflow stores your corrections in `evaluation/ground_truth.json`. Original model predictions are preserved in a separate prediction file. Draft boxes originate from model predictions and require human verification. Only images marked reviewed contribute to metrics, including reviewed images with zero boxes. Add all missed target objects and remove false predictions before confirming an image. Marking model-generated boxes reviewed without checking them would overstate performance.
+
+Once you have reviewed the desired images, run the evaluation. You may keep the reviewer open.
+
+```bash
+.venv/bin/python backend/tests/ppe_capture/evaluate.py evaluate
+```
+
+The printed report folder contains `report.html`, three PNG charts, `metrics.json`, `per_class.csv`, `per_image.csv`, and the exact ground truth used. Charts include metric explanations inside the image, and `metrics.py` includes matching and formula comments.
+
+The report measures object detection by class. A prediction is correct when it has the same class as a reviewed box and intersection-over-union (IoU) at least 0.5. Matching runs from highest to lowest prediction confidence and uses each reviewed object at most once. Extra boxes and wrong classes count as false positives. Missed reviewed objects count as false negatives. The default prediction confidence threshold is 0.25.
+
+- Precision measures how many predictions are correct, `TP / (TP + FP)`.
+- Recall measures how many reviewed objects were found, `TP / (TP + FN)`.
+- F1 balances precision and recall, `2 TP / (2 TP + FP + FN)`.
+- Mean matched IoU measures box overlap for correct matches.
+- Micro scores pool object counts across classes. Macro scores average the classes with defined scores, with the number of included classes reported.
+
+Undefined scores appear as N/A. Read class support counts alongside scores, particularly for rare missing-PPE classes. Results apply to reviewed frames selected by the collector's person-in-ROI trigger. Nearby snapshots can contain repeated people and scenes. Use separate camera sessions or days for a future held-out fine-tuning test set.
+
+To change the evaluation threshold or matching overlap, use `evaluate --confidence 0.4 --iou 0.5`. To evaluate below the confidence used during preparation, prepare predictions again at that lower threshold first. To compare a compatible ONNX model, pass `prepare --model /path/to/model.onnx`. Preparation preserves every existing draft and human correction when the source image is unchanged. Stop the reviewer with Ctrl+C before preparing again, because it holds the dataset lock. Use `--output /path/to/dataset` on each command to keep a separate experiment, and `prepare --runs /path/to/run1 /path/to/run2` to choose runs explicitly.
+
+Plotting uses Matplotlib, already available in this workspace. For a fresh environment, install `backend/tests/ppe_capture/evaluation-requirements.txt` along with the normal backend requirements.

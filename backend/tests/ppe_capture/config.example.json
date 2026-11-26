@@ -1,0 +1,19 @@
+{
+  "model": "models/ppe.onnx",
+  "output_dir": "runs",
+  "interval_seconds": 5,
+  "confidence": 0.25,
+  "person_confidence": 0.35,
+  "cameras": [
+    {
+      "id": "camera_1",
+      "rtsp_url": "",
+      "rois": [
+        {
+          "id": "whole_frame",
+          "points": [[0, 0], [1, 0], [1, 1], [0, 1]]
+        }
+      ]
+    }
+  ]
+}
