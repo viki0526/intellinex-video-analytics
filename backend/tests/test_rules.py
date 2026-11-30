@@ -118,6 +118,21 @@ def test_driving_and_observation_gaps_restart_parking_dwell():
     assert len(rules.evaluate([moving], [zone], 41)) == 1
 
 
+def test_live_dwell_and_confirmation_span_five_second_samples_and_reset_on_a_gap():
+    kinds = ['parking', 'loitering']
+    zone = property_zone(2, kinds)
+    rules = CameraRules(kinds, {'loitering': {'duration_seconds': 10}}, sample_interval=5)
+    gate = AlertGate()
+    person = {'label': 'person', 'track_id': 1, 'confidence': .9, 'box': [.2, .2, .4, .7]}
+    vehicle = {**person, 'label': 'vehicle', 'track_id': 2}
+    for seconds in (0, 5.1, 10.2, 15.3, 20.4):
+        findings = rules.evaluate([person, vehicle], [zone], seconds)
+        assert {f.kind for f in findings} == (set(kinds) if seconds >= 10 else set())
+        confirmed = gate.update(findings, seconds)
+        assert {f.kind for f in confirmed} == (set(kinds) if seconds == 20.4 else set())
+    assert rules.evaluate([person, vehicle], [zone], 31) == []
+
+
 def test_hardhat_runs_only_in_enabled_area():
     rules = CameraRules(['intrusion', 'hardhat'])
     restricted = property_zone(1, ['intrusion'])

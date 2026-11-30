@@ -77,7 +77,7 @@ const events: EventDefinition[] = [
     key: "safety_shoes",
     label: "Missing safety shoes",
     icon: "shield",
-    hint: "Preview only: the current model detects safety shoes but has no explicit missing-shoes class.",
+    hint: "Footwear alerts are unavailable with the YOLO26m construction model.",
   },
   {
     key: "abandoned_object",

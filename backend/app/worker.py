@@ -11,6 +11,9 @@ from .inference import Detector
 from .ingestion import LiveFrameReader, VideoSource, display_frame, jpeg_bytes
 from .rules import AlertGate, CameraRules
 
+LIVE_DETECTION_INTERVAL = 5.0  # seconds between RTSP samples sent to the model
+PLAYBACK_INTERVAL = .2
+
 
 def evidence_jpeg(frame, trigger_boxes):
     image = frame.copy()
@@ -49,23 +52,28 @@ class CameraWorker:
     def run(self):
         source = None
         try:
-            detector = Detector(self.camera.detection_types)
             if self.stop_event.is_set():
                 return
             source = VideoSource(self.camera.source)
             if source.live:
                 source = LiveFrameReader(source, self.stop_event)
+            detector = Detector(self.camera.detection_types, live=source.live)
+            live_detection = source.live and bool(self.camera.detection_types)
+            sample_interval = LIVE_DETECTION_INTERVAL if live_detection else PLAYBACK_INTERVAL
             gate = AlertGate()
             settings = getattr(self.camera, 'event_settings', {})
-            rules = CameraRules(self.camera.detection_types, settings)
+            rules = CameraRules(self.camera.detection_types, settings, sample_interval=sample_interval)
             zone_signature = None
             recorded_clip_events = set()
             started = time.monotonic()
             next_sample = 0
 
             while not self.stop_event.is_set():
-                if source.live and self.stop_event.wait(max(0, next_sample - time.monotonic())):
-                    break
+                if source.live:
+                    if self.stop_event.wait(max(0, next_sample - time.monotonic())):
+                        break
+                    # Time each request from its start, including the wait for a fresh frame and inference.
+                    next_sample = time.monotonic() + sample_interval
                 ok, frame, seconds = source.read()
                 if self.stop_event.is_set():
                     break
@@ -75,21 +83,19 @@ class CameraWorker:
                         break
                     source.rewind()
                     detector.reset_tracks()
-                    rules = CameraRules(self.camera.detection_types, settings)
+                    rules = CameraRules(self.camera.detection_types, settings, sample_interval=sample_interval)
                     zone_signature = None
                     gate = AlertGate()
                     started, next_sample = time.monotonic(), 0
                     continue
-                if source.live:
-                    next_sample = time.monotonic() + .2
-                else:
+                if not source.live:
                     if self.stop_event.wait(max(0, started + seconds - time.monotonic())):
                         break
                     if seconds + 1e-6 < next_sample:
                         continue
-                    next_sample = seconds + .2
+                    next_sample = seconds + sample_interval
                 preview = display_frame(frame)
-                detections = detector.detect(preview)
+                detections = detector.detect(frame if source.live else preview)
                 plain_snapshot = None
                 with Session() as db:
                     zones = list(db.scalars(select(Zone).where(Zone.camera_id == self.camera.id)))

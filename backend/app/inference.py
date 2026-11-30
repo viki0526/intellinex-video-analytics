@@ -1,14 +1,15 @@
 import os
+from pathlib import Path
 
 import cv2
 import numpy as np
-import onnxruntime as ort
 
 from .db import DATA
+from .yolo import YoloDetector
 
-LABELS = ['person', 'hardhat', 'no-hardhat', 'safety vest', 'no-safety vest',
-          'no-mask', 'gloves', 'safety shoes', 'excavator', 'wheel loader',
-          'dump truck', 'goggles', 'no-goggles', 'no-gloves']
+PPE_LABELS = {'person': 'person', 'helmet': 'hardhat', 'no-helmet': 'no-hardhat',
+              'vest': 'safety vest', 'no-vest': 'no-safety vest'}
+RULE_LABELS = {**PPE_LABELS, 'vehicle': 'vehicle'}
 
 
 def overlap(a, b):
@@ -20,46 +21,23 @@ def overlap(a, b):
 
 
 class PPEDetector:
-    """YOLOv8 ONNX PPE predictions, restricted to labels used by the rules."""
-    def __init__(self):
-        path = os.getenv('PPE_MODEL', str(DATA / 'ppe.onnx'))
-        if not os.path.isfile(path):
-            raise RuntimeError('Missing PPE weights. Run python scripts/download_assets.py first.')
-        self.model = ort.InferenceSession(path, providers=['CPUExecutionProvider'])
+    """Translate the reviewed YOLO predictions into the app's rule and overlay labels."""
+    def __init__(self, labels=PPE_LABELS):
+        path = Path(os.environ.get('PPE_MODEL', DATA / 'yolo26m-ppe-960.onnx')).expanduser()
+        if not path.is_file():
+            raise RuntimeError(f'Missing PPE model at {path}. Run python scripts/prepare_ppe_model.py.')
+        self.model = YoloDetector(path)
+        missing = set(labels).difference(self.model.labels)
+        if missing:
+            raise ValueError(f'The selected model is missing required classes: {", ".join(sorted(missing))}')
+        self.labels = {name: RULE_LABELS[name] for name in labels}
 
     def detect(self, frame):
-        height, width = frame.shape[:2]
-        scale = min(640 / width, 640 / height)
-        resized = cv2.resize(frame, (round(width * scale), round(height * scale)))
-        left, top = (640 - resized.shape[1]) // 2, (640 - resized.shape[0]) // 2
-        padded = np.full((640, 640, 3), 114, dtype=np.uint8)
-        padded[top:top + resized.shape[0], left:left + resized.shape[1]] = resized
-        tensor = np.ascontiguousarray(padded[:, :, ::-1].transpose(2, 0, 1)[None], dtype=np.float32) / 255
-        output = self.model.run(None, {self.model.get_inputs()[0].name: tensor})[0]
-        if output.ndim != 3 or output.shape[1] != 4 + len(LABELS):
-            raise ValueError('Expected selected 14-class YOLOv8 model output [1,18,N]')
-        rows = output[0].T
-        classes = rows[:, 4:].argmax(axis=1)
-        scores = rows[:, 4:].max(axis=1)
-        detections = []
-        for class_id, label in enumerate(LABELS):
-            if label not in {'person', 'hardhat', 'no-hardhat', 'safety vest', 'no-safety vest'}:
-                continue
-            indices = np.where((classes == class_id) & (scores >= .25))[0]
-            boxes = []
-            for index in indices:
-                cx, cy, w, h = rows[index, :4]
-                boxes.append([float(cx - w / 2), float(cy - h / 2), float(w), float(h)])
-            keep = cv2.dnn.NMSBoxes(boxes, scores[indices].tolist(), .25, .45)
-            for position in np.asarray(keep).reshape(-1):
-                x, y, w, h = boxes[position]
-                box = [np.clip((x - left) / scale / width, 0, 1),
-                       np.clip((y - top) / scale / height, 0, 1),
-                       np.clip((x + w - left) / scale / width, 0, 1),
-                       np.clip((y + h - top) / scale / height, 0, 1)]
-                detections.append({'label': label, 'confidence': float(scores[indices[position]]),
-                                   'track_id': None, 'box': [float(v) for v in box]})
-        return detections
+        return [
+            {'label': self.labels[item['label']], 'box': item['box'],
+             'confidence': item['confidence'], 'track_id': None}
+            for item in self.model.detect(frame) if item['label'] in self.labels
+        ]
 
 
 class PropertyDetector:
@@ -122,12 +100,19 @@ class ObjectTracker:
 
 
 class Detector:
-    def __init__(self, detection_types):
-        self.detection_types = set(detection_types)
-        self.people_types = {'intrusion', 'overcrowding', 'loitering', 'away_from_post', 'tripwire_person'}
-        self.vehicle_types = {'parking', 'tripwire_vehicle'}
-        self.property = PropertyDetector() if self.detection_types & (self.people_types | self.vehicle_types) else None
-        self.ppe = PPEDetector() if self.detection_types & {'hardhat', 'safety_vest'} else None
+    def __init__(self, detection_types, *, live=False):
+        enabled = set(detection_types)
+        subjects = set()
+        if enabled & {'intrusion', 'overcrowding', 'loitering', 'away_from_post', 'tripwire_person'}:
+            subjects.add('person')
+        if enabled & {'parking', 'tripwire_vehicle'}:
+            subjects.add('vehicle')
+        yolo_labels = set(PPE_LABELS) if enabled & {'hardhat', 'safety_vest'} else set()
+        if live:
+            yolo_labels.update(subjects)
+        self.property_labels = set() if live else subjects
+        self.property = PropertyDetector() if self.property_labels else None
+        self.ppe = PPEDetector(yolo_labels) if yolo_labels else None
         self.reset_tracks()
 
     def reset_tracks(self):
@@ -136,12 +121,7 @@ class Detector:
     def detect(self, frame):
         detections = []
         if self.property:
-            labels = set()
-            if self.detection_types & self.people_types:
-                labels.add('person')
-            if self.detection_types & self.vehicle_types:
-                labels.add('vehicle')
-            detections = [item for item in self.property.detect(frame) if item['label'] in labels]
+            detections = [item for item in self.property.detect(frame) if item['label'] in self.property_labels]
         if self.ppe:
             property_people = [item for item in detections if item['label'] == 'person']
             for item in self.ppe.detect(frame):

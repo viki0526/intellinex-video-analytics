@@ -66,7 +66,7 @@ def test_live_worker_disconnects_and_releases_source_after_failed_read(monkeypat
         return SimpleNamespace(live=True, capture=SimpleNamespace(grab=grab), close=lambda: calls.append('close'))
 
     camera = SimpleNamespace(id=1, detection_types=[], source='rtsp://camera/live')
-    monkeypatch.setattr(worker, 'Detector', lambda _: None)
+    monkeypatch.setattr(worker, 'Detector', lambda _, *, live: None)
     monkeypatch.setattr(worker, 'VideoSource', open_source)
     camera_worker = worker.CameraWorker(camera)
     camera_worker.thread.start()
@@ -111,11 +111,12 @@ def test_live_worker_skips_frames_during_inference_and_keeps_overlays_matched(tm
             done.set()
         return [{'label': 'person', 'track_id': value, 'box': [.1, .1, .9, .9], 'confidence': .9}]
 
-    camera = SimpleNamespace(id=1, detection_types=[], source='rtsp://camera/live')
+    camera = SimpleNamespace(id=1, detection_types=['hardhat'], source='rtsp://camera/live')
     source = SimpleNamespace(live=True, opened_at=time.monotonic(), close=lambda: None,
                              capture=SimpleNamespace(grab=grab, retrieve=retrieve))
     monkeypatch.setattr(worker, 'VideoSource', lambda _: source)
-    monkeypatch.setattr(worker, 'Detector', lambda _: SimpleNamespace(detect=detect))
+    monkeypatch.setattr(worker, 'Detector', lambda _, *, live: SimpleNamespace(detect=detect))
+    monkeypatch.setattr(worker, 'LIVE_DETECTION_INTERVAL', .2)
     camera_worker = worker.CameraWorker(camera)
     publish = camera_worker.publish
 
@@ -137,6 +138,49 @@ def test_live_worker_skips_frames_during_inference_and_keeps_overlays_matched(tm
         done.set()
         camera_worker.stop()
         camera_worker.thread.join(2)
+        engine.dispose()
+
+
+def test_rtsp_samples_full_frames_five_seconds_apart_and_skips_backlog(tmp_path, monkeypatch):
+    engine = create_engine(f'sqlite:///{tmp_path / "cadence.db"}')
+    initialize_database(engine)
+    monkeypatch.setattr(worker, 'Session', sessionmaker(engine))
+    now = 0.0
+    starts = []
+    inference_times = iter([2., 7., 2.])
+    frame = np.zeros((720, 1280, 3), np.uint8)
+
+    def wait(seconds):
+        nonlocal now
+        now += seconds
+        return False
+
+    def read():
+        if len(starts) == 3:
+            return False, None, now
+        return True, frame, now
+
+    def detect(image):
+        nonlocal now
+        assert image is frame
+        starts.append(now)
+        now += next(inference_times)
+        return []
+
+    camera = SimpleNamespace(id=1, detection_types=['hardhat'], source='rtsp://camera/live')
+    source = SimpleNamespace(live=True, read=read, close=lambda: None)
+    monkeypatch.setattr(worker, 'time', SimpleNamespace(monotonic=lambda: now))
+    monkeypatch.setattr(worker, 'VideoSource', lambda _: source)
+    monkeypatch.setattr(worker, 'LiveFrameReader', lambda source, stop_event: source)
+    monkeypatch.setattr(worker, 'Detector', lambda _, *, live: SimpleNamespace(detect=detect))
+    camera_worker = worker.CameraWorker(camera)
+    monkeypatch.setattr(camera_worker.stop_event, 'wait', wait)
+    try:
+        camera_worker.run()
+        assert camera_worker.read()['status'] == 'disconnected'
+        assert starts == [0., 5., 12.]
+        assert now == 17.  # The first deadline after the overrun is five seconds from the fresh sample.
+    finally:
         engine.dispose()
 
 
@@ -162,8 +206,9 @@ def test_continuous_recording_saves_snapshot_pairs_and_reviews(tmp_path, monkeyp
     stray = {**helmet, 'box': [.84, .12, .95, .25]}
 
     class EvidenceDetector:
-        def __init__(self, detection_types):
+        def __init__(self, detection_types, *, live):
             assert detection_types == kinds
+            assert not live
 
         def detect(self, frame):
             assert frame.shape[1] == 960

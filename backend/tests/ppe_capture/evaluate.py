@@ -152,10 +152,25 @@ class ReviewStore:
         self.lock = threading.Lock()
 
     def snapshot(self):
+        comparisons = {}
+        for name in ('yolo26s', 'yolo26m'):
+            path = self.directory / f'{name}_predictions.json'
+            comparisons[name] = json.loads(path.read_text()) if path.exists() else {}
+
+        def comparison_for(image, name):
+            result = comparisons[name].get('images', {}).get(image['id'])
+            if result and result.get('image_sha256') == image['sha256']:
+                return result
+            return None
+
         with self.lock:
-            return {'classes': self.dataset['classes'], 'images': [
+            return {'classes': self.dataset['classes'],
+                    'yolo26s_model': comparisons['yolo26s'].get('model'),
+                    'yolo26m_model': comparisons['yolo26m'].get('model'), 'images': [
                 {**image, 'image_url': '/images/' + image['id'],
                  'predictions': self.predictions[image['id']],
+                 'yolo26s': comparison_for(image, 'yolo26s'),
+                 'yolo26m': comparison_for(image, 'yolo26m'),
                  'ground_truth': self.truth['images'][image['id']]}
                 for image in self.dataset['images']
             ]}
@@ -203,6 +218,14 @@ def review(args):
                     elif path.startswith('/images/'):
                         item = store.images[path.removeprefix('/images/')]
                         self.send(200, (directory / item['path']).read_bytes(), 'image/jpeg')
+                    elif path.startswith('/experiments/'):
+                        report_root = (directory / 'experiments').resolve()
+                        file = (report_root / path.removeprefix('/experiments/')).resolve()
+                        if not file.is_relative_to(report_root) or file.suffix not in ('.html', '.png'):
+                            self.send(404, {'error': 'Report not found'})
+                            return
+                        content_type = 'image/png' if file.suffix == '.png' else 'text/html; charset=utf-8'
+                        self.send(200, file.read_bytes(), content_type)
                     else:
                         self.send(404, {'error': 'Not found'})
                 except (KeyError, FileNotFoundError):

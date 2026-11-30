@@ -1,0 +1,77 @@
+{
+  "architecture": "YOLO26s",
+  "publisher": "mpa-17/yolo26s-construction-ppe",
+  "repository_url": "https://huggingface.co/mpa-17/yolo26s-construction-ppe",
+  "revision": "c96a0853f101d74fee5f253b62922b0f38cf86d0",
+  "license": "AGPL-3.0",
+  "file": "yolo26s-ppe.onnx",
+  "sha256": "1bc1afe9aa97b08c64b400b828e917817d32ec0be558a598cddb2036af5e49d5",
+  "source_filename": "best-fp32.onnx",
+  "download_url": "https://huggingface.co/mpa-17/yolo26s-construction-ppe/resolve/c96a0853f101d74fee5f253b62922b0f38cf86d0/best-fp32.onnx",
+  "checkpoint": {
+    "file": "yolo26s-ppe.pt",
+    "sha256": "45a2af99ec3145d7c904c354bccab8ec20a1a0ea5f0efd46eb117d184ba80a2c",
+    "download_url": "https://huggingface.co/mpa-17/yolo26s-construction-ppe/resolve/c96a0853f101d74fee5f253b62922b0f38cf86d0/best.pt",
+    "verified_yaml_file": "yolo26s.yaml",
+    "verified_scale": "s",
+    "verified_train_model": "yolo26s.pt",
+    "verified_parameters": 9951734,
+    "reg_max": 1
+  },
+  "input_shape": [
+    1,
+    3,
+    640,
+    640
+  ],
+  "output_shape": [
+    1,
+    9,
+    8400
+  ],
+  "precision": "FP32",
+  "end2end": false,
+  "nms_embedded": false,
+  "model_labels": [
+    "helmet",
+    "no-helmet",
+    "no-vest",
+    "person",
+    "vest"
+  ],
+  "canonical_labels": [
+    "helmet",
+    "no-helmet",
+    "no-vest",
+    "person",
+    "vest"
+  ],
+  "unsupported_requested_classes": [
+    "shoes",
+    "no-shoes"
+  ],
+  "training": {
+    "dataset": "Francesco/construction-safety-gsnvb",
+    "dataset_license": "CC BY 4.0",
+    "train_images": 995,
+    "validation_images": 90,
+    "test_images": 119,
+    "epochs": 60,
+    "best_epoch": 48,
+    "input_size": 640
+  },
+  "publisher_test_metrics": {
+    "mAP50": 0.914974736629043,
+    "mAP50_95": 0.5082615254143292,
+    "precision": 0.9282268015376252,
+    "recall": 0.8529229007973148,
+    "no_helmet_test_instances": 11,
+    "source": "https://huggingface.co/mpa-17/yolo26s-construction-ppe/blob/c96a0853f101d74fee5f253b62922b0f38cf86d0/eval/results.json"
+  },
+  "limitations": [
+    "Only five trained classes; footwear is outside the model label vocabulary.",
+    "Publisher measurements use a separate small public test split and do not establish accuracy on these CCTV images.",
+    "Publisher exports raw predictions and recommends class-aware NMS IoU 0.7; this repo adapter uses NMS IoU 0.45, which must be recorded in comparisons.",
+    "Input resolution 640 differs from the previous PPE model input resolution 416, so this comparison also reflects input resolution and training dataset differences."
+  ]
+}

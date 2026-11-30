@@ -10,6 +10,8 @@ Use Python 3.11–3.13, Node.js 22+ and two terminals. From the repository root,
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r backend/requirements.txt
+# On a fresh checkout without the reviewed ONNX file, install the one-time exporter.
+pip install 'ultralytics==8.4.216' onnx
 python scripts/download_assets.py
 uvicorn app.main:app --app-dir backend --host 127.0.0.1 --port 8000
 ```
@@ -32,7 +34,7 @@ The setup command verifies source asset checksums and converts the courtyard vid
 2. On **Camera & detection**, enter a name and an RTSP URI or local MP4 path. The sample selector works without a physical camera. Choose **Next · Configure zones** to load a preview.
 3. On **ROI & tripwire**, name the zone and select **Add whole-frame ROI** to cover the camera image. To draw a custom ROI or tripwire, choose its mode, click at least three vertices and click the first dot to close the shape. Use **Edit polygon** to move a vertex, rename the shape or redraw it. The editor stores normalized coordinates between 0 and 1.
 4. On **Event detection**, enable one or more rules. Expand a rule to choose its zones and adjust its count or duration. ROI events and tripwire events use their respective zone types. Choose **Save camera** or **Save changes**, then **Enable** to start monitoring.
-5. **Camera view** shows the latest frame per camera and offers manual or one-minute refresh. Open a tile for continuous playback and overlays. The theme control switches between dark and light and remembers the choice on this browser.
+5. **Camera view** shows the latest frame per camera and offers manual or one-minute refresh. Open a tile to see each analyzed frame with its matching overlays. Active RTSP detection updates about every five seconds. The theme control switches between dark and light and remembers the choice on this browser.
 6. In **Review Detections**, open an event to compare its two snapshots and choose **Valid** or **Invalid**. The label saves immediately and can be changed by reopening the event. **Snapshot Gallery** also shows the pair when you open a captured frame.
 
 ## Use reviewed detections in a notebook
@@ -61,18 +63,20 @@ ORDER BY id;
 | Loitering | The same tracked person stays in an ROI for the configured duration, initially 30 seconds. |
 | Away from post | An ROI has no detected person for the configured duration, initially 30 seconds. Any detected person occupying the post resets the timer. |
 | Tripwire crossing, person or vehicle | A tracked subject moves from outside a closed tripwire polygon into it and stays inside through confirmation. Starting inside and exiting produce no crossing alert. |
-| Missing hard hat (existing PPE cameras) | A tracked person has explicit missing-helmet evidence in the head region. Conflicting or weak evidence stays uncertain. |
+| Missing hard hat or safety vest | A tracked person has explicit missing-helmet evidence around the head or missing-vest evidence around the torso. Conflicting or weak evidence stays uncertain. |
 
-The property adapter uses Intel’s pretrained **person-vehicle-bike-detection-crossroad-0078**, a surveillance object detector run by OpenVINO on the CPU. Its trained labels supply people and vehicles. Zone membership, tracking and dwell time supply the site-specific event decision. Intel uses the same model family for restricted-area intrusion monitoring. Optional hard-hat monitoring uses the existing Constructelligence YOLOv8 ONNX detector. Both run only when their detection types are enabled. [Intel model](https://github.com/openvinotoolkit/open_model_zoo/tree/master/models/intel/person-vehicle-bike-detection-crossroad-0078) · [Intel restricted-area example](https://github.com/intel-iot-devkit/intruder-detector-python) · [PPE model and license](https://huggingface.co/constructelligence/construction-site-safety-hazards)
+RTSP detection uses the construction-trained **YOLO26m** selected in the PPE review experiment. One CPU inference pass supplies the enabled rules with people, vehicles, helmets, vests, and explicit missing-helmet and missing-vest predictions. The model uses 960×960 letterboxing, a confidence threshold of 0.25 and per-class NMS at IoU 0.45. Footwear is outside its class set. Prerecorded cameras use the same YOLO model for PPE and Intel’s OpenVINO detector for property rules. [YOLO26m checkpoint and license](https://huggingface.co/yihong1120/Construction-Hazard-Detection/tree/212ee245136b4e330f84b409f67f3d35eff59f42/models/yolo26) · [Intel property detector](https://github.com/openvinotoolkit/open_model_zoo/tree/master/models/intel/person-vehicle-bike-detection-crossroad-0078)
 
-Each rule requires three consecutive qualifying inference frames. Repeated frames in an ongoing event produce one alert per rule, track and zone. MP4 playback loops until stopped and suppresses duplicate evidence on repeat passes. Restarting a worker starts a fresh session. Occlusion or a camera angle can interrupt a track, and an undetected person can make a post appear empty. Operators define access and parking restrictions.
+To install only the live model, run `python scripts/prepare_ppe_model.py`. It verifies and installs the reviewed export into `data/yolo26m-ppe-960.onnx`. On a fresh checkout it downloads the pinned construction checkpoint and exports it with the same settings. The running app uses ONNX Runtime. Set `PPE_MODEL` to override the path with a compatible raw YOLO ONNX export.
+
+Each rule requires three consecutive qualifying inference frames. On RTSP, the third sample is about ten seconds after the first qualifying sample, plus the time to process it. Repeated frames in an ongoing event produce one alert per rule, track and zone. MP4 playback loops until stopped and suppresses duplicate evidence on repeat passes. Restarting a worker starts a fresh session. Occlusion or a camera angle can interrupt a track, and an undetected person can make a post appear empty. Operators define access and parking restrictions.
 
 Abandoned object, animal, animal tripwire, fire/smoke, footfall and occupancy appear as preview controls. External notifications, AI analysis, patrol and incident management are also previews. The dashboard reports actual local camera, event, CPU, memory and disk data.
 
 ## Architecture and checks
 
 - `backend/app/ingestion.py` reads MP4/RTSP and produces camera previews. `inference.py` runs the selected models and assigns track IDs. `rules.py` evaluates polygon entry, ROI occupancy, dwell, confirmation and deduplication.
-- `worker.py` samples at up to five inference frames per second. For RTSP, a capture thread keeps reading while the detector runs. Each inference takes a freshly grabbed frame, and the live view displays that frame with its detections. Each alert and its two JPEGs are saved in one transaction. FastAPI serves the configuration, frame WebSocket, evidence images and alert feed. SQLAlchemy stores camera configuration, normalized zone vertices, alerts, snapshots and review labels in SQLite. Existing databases are upgraded at startup.
+- `worker.py` samples a fresh source-resolution frame every five seconds per active RTSP detection camera, starting as soon as the model and stream are ready. The interval includes inference time. A capture thread keeps reading during inference and between samples. If an inference overruns the interval, the next call takes a fresh frame. The live view displays the frame and its detections together. MP4s and stream-only previews sample at up to five frames per second. Each alert and its two JPEGs are saved in one transaction. FastAPI serves the configuration, frame WebSocket, evidence images and alert feed. SQLAlchemy stores camera configuration, normalized zone vertices, alerts, snapshots and review labels in SQLite. Existing databases are upgraded at startup.
 - `frontend/app/` contains the dashboard, searchable camera setup, tabbed configuration, zone editor, camera grid and evidence views. The individual camera monitor receives processed frames and matching detections together over WebSocket. `NEXT_PUBLIC_API_URL` overrides the default backend at build time.
 - Use one backend process because workers live in memory. `DATABASE_URL` configures storage. API documentation is available at `http://127.0.0.1:8000/docs`. Snapshots accumulate locally. The alert feed returns the most recent 100 for review.
 

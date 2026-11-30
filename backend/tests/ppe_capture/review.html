@@ -30,9 +30,15 @@
     .toolbar .spacer { flex: 1; }
     .toggle { display: flex; align-items: center; gap: 6px; font-size: 13px; }
     .toggle input { accent-color: #176642; }
+    .class-filter { position: relative; border: 0; padding: 0; }
+    .class-filter summary { padding: 8px 10px; border: 1px solid #c9d1db; border-radius: 6px; font-size: 13px; }
+    .class-filter-panel { position: absolute; top: calc(100% + 6px); left: 0; z-index: 5; width: min(420px, calc(100vw - 50px)); background: white; padding: 12px; border: 1px solid #c9d1db; border-radius: 6px; box-shadow: 0 5px 18px #18232f25; }
+    .class-filter-actions { display: flex; gap: 8px; margin-bottom: 12px; }
+    #classChoices { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
     #viewport { height: min(72vh, 950px); min-height: 330px; overflow: auto; background: #18202b; position: relative; }
     #canvas { display: block; touch-action: none; cursor: crosshair; }
     .image-info { padding: 11px 13px; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; font-size: 12px; color: #617084; }
+    .image-info[hidden] { display: none; }
     aside { padding: 16px; display: flex; flex-direction: column; gap: 12px; align-self: start; }
     h2 { font-size: 15px; margin: 0; }
     .status-row { display: flex; justify-content: space-between; gap: 8px; align-items: center; }
@@ -86,6 +92,15 @@
         <button id="undo" type="button" disabled>Undo</button>
         <label class="toggle"><input id="showTruth" type="checkbox" checked>Labels</label>
         <label class="toggle"><input id="showPredictions" type="checkbox">Original predictions</label>
+        <label class="toggle"><input id="showYolo26s" type="checkbox" disabled>YOLO26s predictions</label>
+        <label class="toggle"><input id="showYolo26m" type="checkbox" disabled>YOLO26m predictions</label>
+        <details class="class-filter">
+          <summary id="classFilterSummary">Classes · All</summary>
+          <div class="class-filter-panel" role="group" aria-label="Visible box classes">
+            <div class="class-filter-actions"><button id="allClasses" type="button">All classes</button><button id="noClasses" type="button">Clear</button></div>
+            <div id="classChoices"></div>
+          </div>
+        </details>
         <div class="spacer"></div>
         <button id="zoomOut" type="button" aria-label="Zoom out">−</button>
         <button id="fit" type="button">Fit</button>
@@ -93,7 +108,11 @@
         <span id="zoomValue" class="muted"></span>
       </div>
       <div id="viewport"><canvas id="canvas" aria-label="Draw and edit boxes on the image"></canvas></div>
-      <div class="image-info"><span id="imageInfo"></span><span>Green · editable labels &nbsp; Purple · model predictions</span></div>
+      <div class="image-info"><span id="imageInfo"></span><span id="yolo26sLatency" title="Warmed model call including preprocessing, inference and postprocessing. Excludes image loading and model initialization.">YOLO26s predictions unavailable</span></div>
+      <div class="image-info" id="yolo26sCoverage" hidden></div>
+      <div class="image-info"><span id="yolo26mLatency" title="Warmed model call including preprocessing, inference and postprocessing. Excludes image loading and model initialization.">YOLO26m predictions unavailable</span></div>
+      <div class="image-info" id="yolo26mCoverage" hidden></div>
+      <div class="image-info"><span>Green · editable labels &nbsp; Purple · original predictions &nbsp; Blue · YOLO26s predictions &nbsp; Orange · YOLO26m predictions</span></div>
     </section>
     <aside aria-label="Ground truth controls">
       <div class="status-row"><h2 id="boxCount">Labels</h2><span id="reviewState">Draft</span></div>
@@ -135,6 +154,39 @@
     let busy = false;
     let drag = null;
     let history = [];
+    let visibleClasses = null;
+
+    function isClassVisible(annotation) {
+      return visibleClasses === null || visibleClasses.has(annotation.label);
+    }
+    function updateClassFilter() {
+      const checkboxes = [...$('classChoices').querySelectorAll('input')];
+      for (const checkbox of checkboxes) checkbox.checked = visibleClasses === null || visibleClasses.has(checkbox.value);
+      const chosen = checkboxes.filter((checkbox) => checkbox.checked).map((checkbox) => checkbox.value);
+      let summary = chosen.slice(0, 2).join(', ') || 'None';
+      if (chosen.length === checkboxes.length) summary = 'All';
+      else if (chosen.length > 2) summary = `${chosen.length} selected`;
+      $('classFilterSummary').textContent = `Classes · ${summary}`;
+      if (working) { renderLabels(); paint(); }
+    }
+    function initializeClassFilter() {
+      const classes = [...new Set([...dataset.classes, ...(dataset.yolo26s_model?.classes || []), ...(dataset.yolo26m_model?.classes || [])])];
+      for (const label of classes) {
+        const row = document.createElement('label');
+        row.className = 'toggle';
+        const checkbox = document.createElement('input');
+        checkbox.type = 'checkbox'; checkbox.value = label; checkbox.checked = true;
+        checkbox.onchange = () => {
+          visibleClasses = new Set([...$('classChoices').querySelectorAll('input:checked')].map((input) => input.value));
+          updateClassFilter();
+        };
+        row.append(checkbox, document.createTextNode(label));
+        $('classChoices').append(row);
+      }
+      $('allClasses').onclick = () => { visibleClasses = null; updateClassFilter(); };
+      $('noClasses').onclick = () => { visibleClasses = new Set(); updateClassFilter(); };
+      updateClassFilter();
+    }
 
     const clone = (value) => JSON.parse(JSON.stringify(value));
     const clamp = (value, minimum = 0, maximum = 1) => Math.max(minimum, Math.min(maximum, value));
@@ -186,7 +238,8 @@
       $('reviewState').dataset.status = state;
       $('saveState').textContent = message || (dirty ? 'Unsaved changes' : 'Saved');
       $('undo').disabled = !history.length || busy;
-      $('boxCount').textContent = `${working.annotations.length} labels`;
+      const count = working.annotations.filter(isClassVisible).length;
+      $('boxCount').textContent = visibleClasses === null ? `${working.annotations.length} labels` : `${count} of ${working.annotations.length} labels`;
     }
     function remember() {
       history.push(clone(working));
@@ -204,8 +257,10 @@
       canvas.style.cursor = value === 'draw' ? 'crosshair' : 'default';
     }
     function renderLabels() {
+      if (!drag && selected >= 0 && !isClassVisible(working.annotations[selected])) selected = -1;
       $('boxList').replaceChildren();
       working.annotations.forEach((annotation, index) => {
+        if (!isClassVisible(annotation)) return;
         const row = document.createElement('div');
         row.className = `box-row${index === selected ? ' selected' : ''}`;
         const choose = document.createElement('button');
@@ -217,7 +272,7 @@
         classOptions(label, annotation.label);
         label.onchange = () => {
           if (busy) { label.value = annotation.label; return; }
-          remember(); annotation.label = label.value; selected = index; edited(); paint();
+          remember(); annotation.label = label.value; selected = index; edited(); renderLabels(); paint();
         };
         const remove = document.createElement('button');
         remove.textContent = '×';
@@ -232,6 +287,41 @@
     function deleteBox(index) {
       if (busy || index < 0 || !working.annotations[index]) return;
       remember(); working.annotations.splice(index, 1); selected = -1; edited(); renderLabels(); paint();
+    }
+    function updateYolo26s() {
+      const model = dataset.yolo26s_model;
+      $('yolo26sCoverage').hidden = !model;
+      if (model) {
+        const footwear = model.classes?.includes('shoes') && model.classes?.includes('no-shoes');
+        $('yolo26sCoverage').textContent = `YOLO26s classes · ${(model.classes || []).join(', ')}${footwear ? '' : ' · Footwear classes unsupported'}`;
+      }
+      const result = current?.yolo26s;
+      $('showYolo26s').disabled = !result;
+      if (!result) {
+        $('yolo26sLatency').textContent = dataset.yolo26s_model ? 'YOLO26s predictions pending' : 'YOLO26s predictions unavailable';
+        return;
+      }
+      $('yolo26sLatency').textContent = Number.isFinite(result.latency_ms)
+        ? `YOLO26s call ${result.latency_ms.toFixed(1)} ms`
+        : 'YOLO26s latency unavailable';
+    }
+    function updateYolo26m() {
+      const model = dataset.yolo26m_model;
+      $('yolo26mCoverage').hidden = !model;
+      if (model) {
+        const footwear = model.classes?.includes('shoes') && model.classes?.includes('no-shoes');
+        $('yolo26mCoverage').textContent = `YOLO26m classes · ${(model.classes || []).join(', ')}${footwear ? '' : ' · Footwear classes unsupported'}`;
+      }
+      const result = current?.yolo26m;
+      $('showYolo26m').disabled = !result;
+      const size = Array.isArray(model?.input_size) ? ` · input ${model.input_size.join(' × ')}` : '';
+      if (!result) {
+        $('yolo26mLatency').textContent = model ? `YOLO26m predictions pending${size}` : 'YOLO26m predictions unavailable';
+        return;
+      }
+      $('yolo26mLatency').textContent = Number.isFinite(result.latency_ms)
+        ? `YOLO26m call ${result.latency_ms.toFixed(1)} ms${size}`
+        : `YOLO26m latency unavailable${size}`;
     }
     function boxPixels(box) {
       return [box[0] * canvas.width, box[1] * canvas.height, box[2] * canvas.width, box[3] * canvas.height];
@@ -264,14 +354,31 @@
       context.clearRect(0, 0, canvas.width, canvas.height);
       context.drawImage(picture, 0, 0);
       if ($('showPredictions').checked) {
-        for (const prediction of current.predictions) {
+        for (const prediction of current.predictions.filter(isClassVisible)) {
           paintBox(prediction, '#a044d3', false, `${prediction.label} ${Math.round(prediction.confidence * 100)}%`, true);
+        }
+      }
+      if ($('showYolo26s').checked && current.yolo26s) {
+        for (const prediction of current.yolo26s.detections.filter(isClassVisible)) {
+          paintBox(prediction, '#1767c2', false, `YOLO26s ${prediction.label} ${Math.round(prediction.confidence * 100)}%`, true);
+        }
+      }
+      if ($('showYolo26m').checked && current.yolo26m) {
+        for (const prediction of current.yolo26m.detections.filter(isClassVisible)) {
+          paintBox(prediction, '#b9630b', false, `YOLO26m ${prediction.label} ${Math.round(prediction.confidence * 100)}%`, true);
         }
       }
       if ($('showTruth').checked) {
         working.annotations.forEach((annotation, index) => {
-          paintBox(annotation, '#178250', index === selected, `${index + 1} ${annotation.label}`);
+          if (isClassVisible(annotation) || (drag?.kind === 'draw' && index === selected)) {
+            paintBox(annotation, '#178250', index === selected, `${index + 1} ${annotation.label}`);
+          }
         });
+      } else if (drag?.kind === 'draw') {
+        const [left, top, right, bottom] = boxPixels(working.annotations[selected].box);
+        context.strokeStyle = '#178250';
+        context.lineWidth = 2 / zoom;
+        context.strokeRect(left, top, right - left, bottom - top);
       }
     }
     function setZoom(value, fit = false) {
@@ -335,6 +442,8 @@
         selected = -1; history = []; dirty = false; drag = null;
         $('notes').value = working.notes;
         $('imageInfo').textContent = `${current.camera_id} · ${current.captured_at_singapore || ''} · ${canvas.width} × ${canvas.height}`;
+        updateYolo26s();
+        updateYolo26m();
         setTool('select');
         updateNavigation(); renderLabels(); fitImage();
       } catch (error) {
@@ -367,7 +476,7 @@
       return corners.findIndex(([x, y]) => Math.abs(x - p[0]) * canvas.width * zoom <= 9 && Math.abs(y - p[1]) * canvas.height * zoom <= 9);
     }
     canvas.addEventListener('pointerdown', (event) => {
-      if (busy || !working || event.button !== 0 || !$('showTruth').checked) return;
+      if (busy || !working || event.button !== 0 || (tool !== 'draw' && !$('showTruth').checked)) return;
       event.preventDefault();
       const p = point(event);
       const before = clone(working);
@@ -380,6 +489,7 @@
         if (corner >= 0) drag = {kind: 'resize', start: p, corner, box: [...working.annotations[selected].box], before};
         else {
           selected = working.annotations.findLastIndex((annotation) => {
+            if (!isClassVisible(annotation)) return false;
             const b = annotation.box;
             return b[0] <= p[0] && p[0] <= b[2] && b[1] <= p[1] && p[1] <= b[3];
           });
@@ -418,7 +528,7 @@
         edited();
       }
       drag = null;
-      setTool('select'); renderLabels(); paint();
+      renderLabels(); paint();
     }
     canvas.addEventListener('pointerup', () => endDrag());
     canvas.addEventListener('pointercancel', () => endDrag(true));
@@ -427,9 +537,11 @@
     $('imageChoice').onchange = (event) => loadImage(event.target.value);
     $('filter').onchange = () => { updateNavigation(); const first = filteredImages()[0]; if (first) loadImage(first.id); };
     $('selectTool').onclick = () => setTool('select');
-    $('drawTool').onclick = () => { $('showTruth').checked = true; setTool('draw'); paint(); };
+    $('drawTool').onclick = () => { setTool('draw'); paint(); };
     $('showTruth').onchange = paint;
     $('showPredictions').onchange = paint;
+    $('showYolo26s').onchange = paint;
+    $('showYolo26m').onchange = paint;
     $('zoomIn').onclick = () => setZoom(zoom * 1.3);
     $('zoomOut').onclick = () => setZoom(zoom / 1.3);
     $('fit').onclick = fitImage;
@@ -464,6 +576,7 @@
         const response = await fetch('/api/dataset');
         if (!response.ok) throw new Error('Could not load the dataset. Check the reviewer terminal log.');
         dataset = await response.json();
+        initializeClassFilter();
         classOptions($('newClass'), dataset.classes.includes('person') ? 'person' : dataset.classes[0]);
         updateNavigation();
         if (!dataset.images.length) {

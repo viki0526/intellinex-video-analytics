@@ -101,9 +101,10 @@ class ParkingRule:
     """Measure stationary dwell in source time for each vehicle and no-parking zone."""
     dwell_seconds = 10
 
-    def __init__(self, dwell_seconds=10):
+    def __init__(self, dwell_seconds=10, max_sample_gap=2):
         self.occupancy = {}
         self.dwell_seconds = dwell_seconds
+        self.max_sample_gap = max_sample_gap
 
     def evaluate(self, detections, zones, seconds):
         observed = {}
@@ -116,7 +117,7 @@ class ParkingRule:
             current_x, current_y = ground_point(box)
             moved = (abs(current_x - anchor_x) > .2 * (anchor[2] - anchor[0]) or
                      abs(current_y - anchor_y) > .2 * (anchor[3] - anchor[1]))
-            if moved or seconds < last_seen or seconds - last_seen > 2:
+            if moved or seconds < last_seen or seconds - last_seen > self.max_sample_gap:
                 anchor, started = box, seconds
             observed[key] = (anchor, started, seconds)
             if seconds - started >= self.dwell_seconds:
@@ -127,16 +128,18 @@ class ParkingRule:
 
 
 class CameraRules:
-    def __init__(self, detection_types, event_settings=None):
+    def __init__(self, detection_types, event_settings=None, *, sample_interval=.2):
         self.detection_types = set(detection_types)
         self.settings = event_settings or {}
+        # Allow normal capture jitter before treating a missing sample as a break in dwell.
+        self.max_sample_gap = max(2.0, 1.5 * sample_interval)
         self.ppe = PPERule()
         self.signature = None
         self.last_seconds = None
         self.reset()
 
     def reset(self):
-        self.parking = ParkingRule(self.settings.get('parking', {}).get('duration_seconds', 10))
+        self.parking = ParkingRule(self.settings.get('parking', {}).get('duration_seconds', 10), self.max_sample_gap)
         self.timers = {}
         self.crossings = {}
 
@@ -154,7 +157,7 @@ class CameraRules:
         signature = tuple((zone.id, tuple(map(tuple, zone.points)), tuple(zone.detection_types),
                            getattr(zone, 'kind', 'roi')) for zone in zones)
         if (signature != self.signature or self.last_seconds is not None
-                and (seconds < self.last_seconds or seconds - self.last_seconds > 2)):
+                and (seconds < self.last_seconds or seconds - self.last_seconds > self.max_sample_gap)):
             self.reset()
         self.signature, self.last_seconds = signature, seconds
 

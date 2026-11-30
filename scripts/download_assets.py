@@ -6,6 +6,11 @@ import urllib.request
 
 import cv2
 
+if __package__:
+    from .prepare_ppe_model import prepare_ppe_model
+else:
+    from prepare_ppe_model import prepare_ppe_model
+
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / 'data'
 sys.path.insert(0, str(ROOT / 'backend'))
@@ -17,8 +22,6 @@ INTEL = f'https://storage.openvinotoolkit.org/repositories/open_model_zoo/2023.0
 ASSETS = [
     ('property.xml', INTEL + '.xml', 'a0042c37df10e66ea56b9c5119b6afd64b755a30cf9272b5798b0d4cf9f4f218'),
     ('property.bin', INTEL + '.bin', '44b941d3ce4ca18fed6521d4a4597be129beedd78c6da38b4a7e756efa643329'),
-    ('ppe.onnx', 'https://huggingface.co/constructelligence/construction-site-safety-hazards/resolve/main/buildvision-hazards-v0.3.onnx',
-     '55f4dd2f53158eac4ff093d938b9fbda80c99454a03672145bbc36f539988249'),
     ('entrance.mp4', 'https://raw.githubusercontent.com/intel-iot-devkit/sample-videos/57978890822836f2b4743852f04f62fc511757e4/one-by-one-person-detection.mp4',
      'a5964aa259099a482a8b360ffc2c57b5a30f84d5919236a4dad01f8e929ac07c'),
     ('courtyard.avi', 'https://raw.githubusercontent.com/opencv/opencv/c47c93f0c585864cc0cdde165e9b74f9ab190688/samples/data/vtest.avi',
@@ -28,6 +31,7 @@ ASSETS = [
 
 def download():
     DATA.mkdir(exist_ok=True)
+    print(prepare_ppe_model())
     for name, url, expected in ASSETS:
         target = DATA / name
         if target.exists() and (not expected or hashlib.sha256(target.read_bytes()).hexdigest() == expected):

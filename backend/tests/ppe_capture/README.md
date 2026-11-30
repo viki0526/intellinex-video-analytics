@@ -100,3 +100,35 @@ Undefined scores appear as N/A. Read class support counts alongside scores, part
 To change the evaluation threshold or matching overlap, use `evaluate --confidence 0.4 --iou 0.5`. To evaluate below the confidence used during preparation, prepare predictions again at that lower threshold first. To compare a compatible ONNX model, pass `prepare --model /path/to/model.onnx`. Preparation preserves every existing draft and human correction when the source image is unchanged. Stop the reviewer with Ctrl+C before preparing again, because it holds the dataset lock. Use `--output /path/to/dataset` on each command to keep a separate experiment, and `prepare --runs /path/to/run1 /path/to/run2` to choose runs explicitly.
 
 Plotting uses Matplotlib, already available in this workspace. For a fresh environment, install `backend/tests/ppe_capture/evaluation-requirements.txt` along with the normal backend requirements.
+
+## Compare YOLO26s predictions
+
+The reviewer includes an independent **YOLO26s predictions** checkbox. Its blue boxes show class names and confidence. The per-image **YOLO26s call** value measures a warmed CPU call including preprocessing, ONNX inference, NMS and box conversion. It excludes model initialization, three warmup calls, JPEG reading and result writing. Raw latency values and the median/p95 summary are in `evaluation/yolo26s_predictions.json`.
+
+The downloaded checkpoint is a PPE-trained YOLO26s from `mpa-17/yolo26s-construction-ppe`, using FP32 ONNX at 640×640. It predicts person, helmet/no-helmet and vest/no-vest. Footwear classes are unsupported. Its classes, checksum, source revision and license are recorded in `models/yolo26s-ppe.json`. The original YOLOv8n uses 416×416 and different training data, so the displayed comparison includes those differences as well as architecture. Both adapters use confidence 0.25 and class-aware NMS IoU 0.45 by default.
+
+To recompute YOLO26s on the images currently listed in `evaluation/dataset.json`, run this command. It can run while you annotate in the reviewer. Refresh the page after computation to load the results.
+
+```bash
+.venv/bin/python backend/tests/ppe_capture/compare_yolo26s.py
+```
+
+The comparison writes its own prediction file. Image checksums link each result to its original image. Existing human labels and original model predictions are used independently by the reviewer.
+
+## YOLO26m resolution experiment
+
+Run the experiment using the downloaded, verified PPE checkpoints and their ONNX exports.
+
+```bash
+.venv/bin/python backend/tests/ppe_capture/experiment_yolo26m.py
+```
+
+The experiment freezes the current human labels and evaluates only images marked reviewed. It compares the original YOLO26s at 640, a YOLO26s checkpoint from the new publisher at 640, and YOLO26m at 640, 960 and 1280. All runs use confidence 0.25, matching IoU 0.5, class-aware NMS IoU 0.45, square letterboxing, FP32 ONNX Runtime CPU and two inference threads. Every model is warmed up three times, and each image records its model call latency.
+
+The new weights come from `yihong1120/Construction-Hazard-Detection`. Source revision, weight checksums, architecture verification, exports and publisher training details are recorded beside each model file. The new publisher's YOLO26s provides a comparison from the same source as YOLO26m. The original YOLO26s uses different training data, so checkpoint comparisons include training differences. These models cover person, helmet/no-helmet and vest/no-vest. Footwear is unsupported.
+
+Results are written to `evaluation/experiments/yolo26m_<timestamp>/`. Open `report.html` for the comparison table and explained chart. Each configuration has its own detailed report, per-class and per-image CSVs, metrics JSON and predictions. Ground-truth and dataset snapshots preserve the exact experiment inputs. Scores use the five classes shared by all checkpoints. Pooled PPE F1 combines helmet/no-helmet and vest/no-vest, excluding person.
+
+The script selects the YOLO26m resolution with the highest pooled PPE F1 on the reviewed images, using lower median latency to break ties. It then runs that configuration on all images in the review dataset and publishes `evaluation/yolo26m_predictions.json`. The reviewer displays these as an independent **YOLO26m predictions** overlay in orange, with the input resolution and per-image call latency. Refresh after the experiment finishes.
+
+Selecting a resolution using the reviewed images is a validation experiment. Final performance should be measured on a separate camera-session holdout. Human labels, original predictions and the existing YOLO26s comparison remain independently stored.
