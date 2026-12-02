@@ -49,6 +49,8 @@ def load_config(path):
             raise ValueError(f'{key} must be a positive finite number')
     if not config['confidence'] <= config['person_confidence'] <= 1:
         raise ValueError('Use confidence <= person_confidence <= 1')
+    if not isinstance(config.setdefault('capture_without_person', False), bool):
+        raise ValueError('capture_without_person must be true or false')
     cameras = config.get('cameras', [])
     if not cameras:
         raise ValueError('Add at least one camera to config.json')
@@ -189,7 +191,7 @@ def camera_loop(camera, config, run_dir, detector, inference_lock, stop, fatal=N
                     sampled += 1
                     retry_seconds = 2
                     people = roi_people(detections, camera['rois'], config['person_confidence'])
-                    if people:
+                    if people or config.get('capture_without_person', False):
                         target = save_sample(directory, frame, detections, people, camera,
                                              received_at, source.frame_index, connection_id)
                         captured += 1
@@ -235,7 +237,7 @@ def run(config, run_dir, duration):
     for sig in (signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, lambda *_: stop.set())
     detector = Detector(Path(config['model']), confidence=config['confidence'])
-    required = {'person', 'helmet', 'no-helmet', 'vest', 'no-vest', 'shoes', 'no-shoes'}
+    required = {'person', 'helmet', 'no-helmet', 'vest', 'no-vest'}
     if not required.issubset(detector.labels):
         raise ValueError(f'Model lacks required classes: {sorted(required - set(detector.labels))}')
     metadata = {
@@ -243,14 +245,19 @@ def run(config, run_dir, duration):
         'started_at_utc': datetime.now(timezone.utc).isoformat(),
         'interval_seconds': config['interval_seconds'],
         'confidence': config['confidence'], 'person_confidence': config['person_confidence'],
+        'capture_without_person': config.get('capture_without_person', False),
         'roi_membership': 'person bounding-box bottom-center inside or on ROI boundary',
         'box_format': 'box is normalized xyxy; bbox_xyxy is pixel xyxy',
-        'footwear_definition': 'shoes/no-shoes are the model boots/no_boots safety-footwear classes',
+        'footwear_definition': ('shoes/no-shoes are the model boots/no_boots safety-footwear classes'
+                                if {'shoes', 'no-shoes'}.issubset(detector.labels)
+                                else 'Footwear classes are unsupported by the selected model.'),
         'model': {'path': str(detector.path), 'sha256': detector.sha256, 'labels': detector.labels,
                   'model_labels': detector.model_labels, 'input_size': detector.input_size},
         'cameras': [{'id': camera['id'], 'rois': camera['rois']} for camera in config['cameras']],
     }
-    provenance = detector.path.parent / 'model.json'
+    provenance = detector.path.with_suffix('.json')
+    if not provenance.is_file():
+        provenance = detector.path.parent / 'model.json'
     if provenance.is_file():
         details = json.loads(provenance.read_text())
         if details.get('sha256') == detector.sha256:

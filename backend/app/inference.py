@@ -1,4 +1,6 @@
 import os
+import json
+import logging
 from pathlib import Path
 
 import cv2
@@ -27,10 +29,23 @@ class PPEDetector:
         if not path.is_file():
             raise RuntimeError(f'Missing PPE model at {path}. Run python scripts/prepare_ppe_model.py.')
         self.model = YoloDetector(path)
-        missing = set(labels).difference(self.model.labels)
+        self.rule_thresholds = None
+        metadata_path = path.with_suffix('.json')
+        if metadata_path.is_file():
+            metadata = json.loads(metadata_path.read_text())
+            if 'rule_thresholds' in metadata:
+                if metadata.get('sha256') != self.model.sha256:
+                    raise ValueError('PPE threshold calibration does not match the selected model checksum')
+                # Validate before monitoring starts, even for cameras without PPE rules.
+                from .rules import PPERule
+                self.rule_thresholds = PPERule(metadata['rule_thresholds']).thresholds
+        logging.getLogger('uvicorn.error').info('Loaded PPE model %s sha256=%s rule_thresholds=%s',
+                                         path, self.model.sha256, self.rule_thresholds or 'defaults')
+        # A PPE-only fine-tune can delegate vehicles to the property detector.
+        missing = set(labels).difference(self.model.labels).difference({'vehicle'})
         if missing:
             raise ValueError(f'The selected model is missing required classes: {", ".join(sorted(missing))}')
-        self.labels = {name: RULE_LABELS[name] for name in labels}
+        self.labels = {name: RULE_LABELS[name] for name in labels if name in self.model.labels}
 
     def detect(self, frame):
         return [
@@ -110,9 +125,12 @@ class Detector:
         yolo_labels = set(PPE_LABELS) if enabled & {'hardhat', 'safety_vest'} else set()
         if live:
             yolo_labels.update(subjects)
-        self.property_labels = set() if live else subjects
-        self.property = PropertyDetector() if self.property_labels else None
         self.ppe = PPEDetector(yolo_labels) if yolo_labels else None
+        self.ppe_thresholds = getattr(self.ppe, 'rule_thresholds', None)
+        self.property_labels = subjects.difference(self.ppe.labels if self.ppe else ()) if live else subjects
+        if self.ppe and not self.ppe.labels:
+            self.ppe = None
+        self.property = PropertyDetector() if self.property_labels else None
         self.reset_tracks()
 
     def reset_tracks(self):

@@ -1,10 +1,10 @@
 "use client";
 
-import { memo, useState } from "react";
-import { Point, Rule, Zone } from "./lib";
+import { memo, useEffect, useState } from "react";
+import { acceptsRule, Point, Rule, Zone, ZoneKind } from "./lib";
 import { FrameImage, Icon } from "./ui";
 
-type ZoneKind = "roi" | "tripwire";
+const KIND_NAMES: Record<ZoneKind, string> = { roi: "ROI", tripwire: "tripwire", ground_roi: "ground ROI" };
 const FULL_FRAME_POINTS: Point[] = [
   [0, 0],
   [1, 0],
@@ -14,7 +14,7 @@ const FULL_FRAME_POINTS: Point[] = [
 
 function isFullFrameRoi(zone: Zone) {
   return (
-    zone.kind !== "tripwire" &&
+    (zone.kind || "roi") === "roi" &&
     zone.points.length === FULL_FRAME_POINTS.length &&
     FULL_FRAME_POINTS.every(([x, y]) =>
       zone.points.some(
@@ -27,7 +27,7 @@ function isFullFrameRoi(zone: Zone) {
 function nextName(zones: Zone[], kind: ZoneKind) {
   const names = new Set(zones.map((zone) => zone.name));
   if (kind === "roi" && !names.has("roi_zone")) return "roi_zone";
-  const prefix = kind === "roi" ? "roi_zone" : "tripwire";
+  const prefix = kind === "roi" ? "roi_zone" : kind === "ground_roi" ? "ground_area" : "tripwire";
   let number = kind === "roi" ? 2 : 1;
   while (names.has(prefix + number)) number++;
   return prefix + number;
@@ -95,8 +95,8 @@ export function ZoneOverlay({ zones }: { zones: Zone[] }) {
                     `${horizontal * 1000},${vertical * 1000}`,
                 )
                 .join(" ")}
-              stroke="#ff3038"
-              fill={isFullFrameRoi(zone) ? "none" : "#ff30381c"}
+              stroke={zone.kind === "ground_roi" ? "#21e871" : "#ff3038"}
+              fill={isFullFrameRoi(zone) ? "none" : zone.kind === "ground_roi" ? "#21e8711c" : "#ff30381c"}
               strokeWidth="2"
               vectorEffect="non-scaling-stroke"
             />
@@ -112,23 +112,33 @@ export const ZoneEditor = memo(function ZoneEditor({
   enabledRules,
   onChange,
   onDraftChange,
+  preferredKind,
+  selectionRequest,
 }: {
   frame: string;
   zones: Zone[];
   enabledRules: Rule[];
   onChange: (zones: Zone[]) => void;
   onDraftChange?: (drawing: boolean) => void;
+  preferredKind?: ZoneKind;
+  selectionRequest?: number;
 }) {
-  const [mode, setMode] = useState<ZoneKind>("roi");
+  const [mode, setMode] = useState<ZoneKind>(preferredKind || "roi");
   const [roiName, setRoiName] = useState(() => nextName(zones, "roi"));
   const [tripwireName, setTripwireName] = useState(() =>
     nextName(zones, "tripwire"),
   );
+  const [groundName, setGroundName] = useState(() => nextName(zones, "ground_roi"));
   const [draft, setDraft] = useState<Point[]>([]);
   const [editing, setEditing] = useState<number | null>(null);
   const [movingPoint, setMovingPoint] = useState<number | null>(null);
   const [error, setError] = useState("");
-  const name = mode === "roi" ? roiName : tripwireName;
+  useEffect(() => {
+    if (preferredKind && !draft.length && editing === null) setMode(preferredKind);
+    // A request from the event card must not discard a polygon in progress.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [preferredKind, selectionRequest]);
+  const name = mode === "roi" ? roiName : mode === "ground_roi" ? groundName : tripwireName;
   function changeDraft(points: Point[]) {
     setDraft(points);
     onDraftChange?.(points.length > 0 || editing !== null);
@@ -165,9 +175,7 @@ export const ZoneEditor = memo(function ZoneEditor({
       points,
       detection_types:
         previous?.detection_types ??
-        enabledRules.filter(
-          (rule) => rule.startsWith("tripwire_") === (mode === "tripwire"),
-        ),
+        enabledRules.filter((rule) => acceptsRule({ kind: mode }, rule)),
     };
     const updated =
       editing === null
@@ -175,6 +183,7 @@ export const ZoneEditor = memo(function ZoneEditor({
         : zones.map((zone, index) => (index === editing ? completed : zone));
     onChange(updated);
     if (mode === "tripwire") setTripwireName(nextName(updated, mode));
+    else if (mode === "ground_roi") setGroundName(nextName(updated, mode));
     else setRoiName(nextName(updated, mode));
     reset();
   }
@@ -245,6 +254,14 @@ export const ZoneEditor = memo(function ZoneEditor({
           />
         </label>
         <label className="field">
+          Ground ROI name
+          <input
+            value={groundName}
+            maxLength={100}
+            onChange={(event) => setGroundName(event.target.value)}
+          />
+        </label>
+        <label className="field">
           Next tripwire name
           <input
             value={tripwireName}
@@ -276,6 +293,14 @@ export const ZoneEditor = memo(function ZoneEditor({
         >
           ··· Tripwire mode
         </button>
+        <button
+          type="button"
+          className={`btn small ${mode === "ground_roi" ? "primary" : "secondary"}`}
+          disabled={draft.length > 0 || editing !== null}
+          onClick={() => { setMode("ground_roi"); reset(); }}
+        >
+          <Icon name="zone" size={14} /> Ground ROI mode
+        </button>
         {mode === "roi" && (
           <button
             type="button"
@@ -305,7 +330,7 @@ export const ZoneEditor = memo(function ZoneEditor({
           disabled={draft.length < 3}
           onClick={closePolygon}
         >
-          Finish {mode === "roi" ? "ROI" : "tripwire"}
+          Finish {KIND_NAMES[mode]}
         </button>
         <button
           type="button"
@@ -320,6 +345,9 @@ export const ZoneEditor = memo(function ZoneEditor({
           onClick={() => clear("tripwire")}
         >
           Clear tripwires
+        </button>
+        <button type="button" className="btn small danger" onClick={() => clear("ground_roi")}>
+          Clear ground ROIs
         </button>
         {(draft.length > 0 || editing !== null) && (
           <button className="btn small ghost" type="button" onClick={reset}>
@@ -357,6 +385,13 @@ export const ZoneEditor = memo(function ZoneEditor({
           </>
         )}
       </div>
+      {mode === "ground_roi" && (
+        <p className="notice">
+          Draw only on the road or ground surface where vehicles and workers can meet.
+          Exclude roofs, raised platforms and separate walkways. No ground measurements are needed.
+          Collision checks use feet and vehicle contact points inside this area.
+        </p>
+      )}
       <div className="polygon-layout">
         <div>
           <div className="frame-stage polygon-stage">
@@ -380,7 +415,7 @@ export const ZoneEditor = memo(function ZoneEditor({
                             cx={point[0] * 1000}
                             cy={point[1] * 1000}
                             r="5"
-                            fill="#ff3038"
+                            fill={zone.kind === "ground_roi" ? "#21e871" : "#ff3038"}
                           />
                           <text
                             x={point[0] * 1000 + 9}
@@ -441,12 +476,12 @@ export const ZoneEditor = memo(function ZoneEditor({
           </p>
         </div>
         <aside className="saved-polygons">
-          {(["roi", "tripwire"] as ZoneKind[]).map((kind) => (
+          {(["roi", "ground_roi", "tripwire"] as ZoneKind[]).map((kind) => (
             <div key={kind}>
-              <p>Saved {kind === "roi" ? "ROI" : "tripwires"}</p>
+              <p>Saved {KIND_NAMES[kind]}s</p>
               {!zones.some((zone) => (zone.kind || "roi") === kind) && (
                 <p className="mono">
-                  No {kind === "roi" ? "ROI" : "tripwires"} configured
+                  No {KIND_NAMES[kind]}s configured
                 </p>
               )}
               {zones.map(
@@ -483,6 +518,7 @@ export const ZoneEditor = memo(function ZoneEditor({
                             setError("");
                             onDraftChange?.(true);
                             if (kind === "roi") setRoiName(zone.name);
+                            else if (kind === "ground_roi") setGroundName(zone.name);
                             else setTripwireName(zone.name);
                           }}
                         >
@@ -507,7 +543,8 @@ export const ZoneEditor = memo(function ZoneEditor({
         </aside>
       </div>
       <p className="field-hint">
-        Loaded {zones.filter((zone) => zone.kind !== "tripwire").length} ROI and{" "}
+        Loaded {zones.filter((zone) => (zone.kind || "roi") === "roi").length} ROI, {" "}
+        {zones.filter((zone) => zone.kind === "ground_roi").length} ground ROI and {" "}
         {zones.filter((zone) => zone.kind === "tripwire").length} tripwire(s).
         Save changes to apply.
       </p>

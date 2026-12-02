@@ -1,0 +1,41 @@
+{
+  "camera_id": 12,
+  "source": "app_camera:12",
+  "output_dir": "../../data/collision/s12",
+  "model": "../../data/collision/models/yolo26s-seg.pt",
+  "device": "auto",
+  "imgsz": 640,
+  "analysis_size": [960, 540],
+  "analysis_fps": 10,
+  "confidence": 0.25,
+  "tracker": "bytetrack.yaml",
+  "geometry_mode": "image_plane",
+  "ground_area": "../../data/collision/s12/ground_area.json",
+  "calibration": "../../data/collision/s12/calibration.json",
+  "pre_seconds": 5,
+  "post_seconds": 5,
+  "buffer_seconds": 25,
+  "max_frame_age_seconds": 0.5,
+  "risk": {
+    "horizon_seconds": 4,
+    "confirmation_seconds": 0.2,
+    "cooldown_seconds": 10,
+    "max_observation_gap_seconds": 0.75,
+    "minimum_history_seconds": 0.5,
+    "minimum_vehicle_speed_mps": 0.25,
+    "minimum_closing_speed_mps": 0.15,
+    "margin_m": 0.3,
+    "position_uncertainty_m": 0.25,
+    "velocity_uncertainty_mps": 0.15,
+    "maximum_fit_residual_m": 0.8,
+    "person_radius_m": 0.35,
+    "vehicle_dimensions_m": {
+      "car": [4.8, 2.0],
+      "truck": [10.0, 2.6],
+      "bus": [12.0, 2.7],
+      "motorcycle": [2.3, 1.0],
+      "forklift": [4.0, 1.8],
+      "excavator": [9.0, 3.0]
+    }
+  }
+}

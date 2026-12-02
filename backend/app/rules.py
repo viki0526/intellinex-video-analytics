@@ -1,4 +1,5 @@
 from dataclasses import dataclass, field
+import math
 from typing import Protocol
 
 
@@ -33,10 +34,19 @@ class Rule(Protocol):
 
 
 class PPERule:
+    default_thresholds = {'person': .5, 'helmet': .4, 'no-helmet': .65, 'vest': .4, 'no-vest': .65}
     items = {
         'hardhat': ('hardhat', 'no-hardhat', 'helmet_status', 0.0, 0.45),
         'safety_vest': ('safety vest', 'no-safety vest', 'vest_status', 0.2, 0.75),
     }
+
+    def __init__(self, thresholds=None):
+        self.thresholds = dict(self.default_thresholds)
+        for label, value in (thresholds or {}).items():
+            if (label not in self.thresholds or isinstance(value, bool)
+                    or not isinstance(value, (int, float)) or not math.isfinite(value) or not .25 <= value <= 1):
+                raise ValueError('PPE rule thresholds must use the five PPE classes and values from 0.25 to 1')
+            self.thresholds[label] = value
 
     @staticmethod
     def region(box, top, bottom):
@@ -47,33 +57,50 @@ class PPERule:
     def center(box):
         return ((box[0] + box[2]) / 2, (box[1] + box[3]) / 2)
 
+    def associate(self, evidence, people, top, bottom):
+        """Assign each equipment box to its nearest plausible body region.
+
+        Normalize distance by region size so a large overlapping person box
+        cannot claim every neighbour's equipment. Near ties stay uncertain.
+        """
+        assigned = [[] for _ in people]
+        for item in evidence:
+            x, y = self.center(item['box'])
+            candidates = []
+            for index, person in enumerate(people):
+                region = self.region(person['box'], top, bottom)
+                if region[0] <= x <= region[2] and region[1] <= y <= region[3]:
+                    cx, cy = self.center(region)
+                    distance = ((x - cx) / max(region[2] - region[0], 1e-9)) ** 2
+                    distance += ((y - cy) / max(region[3] - region[1], 1e-9)) ** 2
+                    candidates.append((distance, index))
+            candidates.sort()
+            if candidates and (len(candidates) == 1 or candidates[1][0] - candidates[0][0] >= .05):
+                assigned[candidates[0][1]].append(item)
+        return assigned
+
     def evaluate(self, detections, zones, enabled_types):
         findings = []
-        people = [d for d in detections if d['label'] == 'person']
-        for person in people:
+        for person in (d for d in detections if d['label'] == 'person'):
             person['helmet_status'] = 'uncertain'
             person['vest_status'] = 'uncertain'
-            if person['track_id'] is None or person['confidence'] < .5:
+        people = [d for d in detections if d['label'] == 'person'
+                  and d['track_id'] is not None and d['confidence'] >= self.thresholds['person']]
+        for kind, (positive_label, missing_label, status_key, top, bottom) in self.items.items():
+            if kind not in enabled_types:
                 continue
-            for kind, (positive_label, missing_label, status_key, top, bottom) in self.items.items():
-                if kind not in enabled_types:
-                    continue
-                target = self.region(person['box'], top, bottom)
-                evidence = [d for d in detections if d['label'] in (positive_label, missing_label)
-                            and target[0] <= self.center(d['box'])[0] <= target[2]
-                            and target[1] <= self.center(d['box'])[1] <= target[3]]
-                missing = [d for d in evidence if d['label'] == missing_label and d['confidence'] >= .65]
-                present = any(d['label'] == positive_label and d['confidence'] >= .4 for d in evidence)
-                ambiguous = any(
-                    other is not person and
-                    (other_region := self.region(other['box'], top, bottom))[0]
-                    <= self.center(d['box'])[0] <= other_region[2]
-                    and other_region[1] <= self.center(d['box'])[1] <= other_region[3]
-                    for d in missing for other in people
-                )
+            equipment = [d for d in detections if d['label'] in (positive_label, missing_label)]
+            associations = self.associate(equipment, people, top, bottom)
+            for person, evidence in zip(people, associations):
+                negative = 'no-helmet' if kind == 'hardhat' else 'no-vest'
+                positive = 'helmet' if kind == 'hardhat' else 'vest'
+                missing = [d for d in evidence if d['label'] == missing_label
+                           and d['confidence'] >= self.thresholds[negative]]
+                present = any(d['label'] == positive_label and d['confidence'] >= self.thresholds[positive]
+                              for d in evidence)
                 if present and not missing:
                     person[status_key] = 'detected'
-                if not missing or present or ambiguous:
+                if not missing or present:
                     continue
                 person[status_key] = 'missing'
                 for zone in zones:
@@ -128,12 +155,12 @@ class ParkingRule:
 
 
 class CameraRules:
-    def __init__(self, detection_types, event_settings=None, *, sample_interval=.2):
+    def __init__(self, detection_types, event_settings=None, *, sample_interval=.2, ppe_thresholds=None):
         self.detection_types = set(detection_types)
         self.settings = event_settings or {}
         # Allow normal capture jitter before treating a missing sample as a break in dwell.
         self.max_sample_gap = max(2.0, 1.5 * sample_interval)
-        self.ppe = PPERule()
+        self.ppe = PPERule(ppe_thresholds)
         self.signature = None
         self.last_seconds = None
         self.reset()

@@ -132,3 +132,93 @@ Results are written to `evaluation/experiments/yolo26m_<timestamp>/`. Open `repo
 The script selects the YOLO26m resolution with the highest pooled PPE F1 on the reviewed images, using lower median latency to break ties. It then runs that configuration on all images in the review dataset and publishes `evaluation/yolo26m_predictions.json`. The reviewer displays these as an independent **YOLO26m predictions** overlay in orange, with the input resolution and per-image call latency. Refresh after the experiment finishes.
 
 Selecting a resolution using the reviewed images is a validation experiment. Final performance should be measured on a separate camera-session holdout. Human labels, original predictions and the existing YOLO26s comparison remain independently stored.
+
+## Local fine-tuning
+
+Fine-tuning uses the local PyTorch checkpoint at `models/yolo26m-ppe.pt`. The app runs its ONNX export. A training run produces a new checkpoint and a new export that can run locally through the same app adapter. A separate GPU machine can run the training commands and return the resulting files.
+
+Install training dependencies once.
+
+```bash
+.venv/bin/python -m pip install -r backend/tests/ppe_capture/training-requirements.txt
+```
+
+Capture examples of strap vests, seated workers, occluded workers and crowds. Include full vests, visible bare heads and torsos, and scenes with correctly worn equipment. Correct the boxes in the reviewer and mark complete images reviewed. A missing-PPE class describes a visibly bare body region. When a body region is hidden, leave its PPE status uncertain and annotate the visible person. Define which strap garments count as a vest before labelling. The app's event-level valid/invalid decisions require box review before becoming detection-training annotations.
+
+For a training collection, set `"model": "models/yolo26m-ppe-960.onnx"` and `"capture_without_person": true` in the collector configuration. This saves each sampled frame even when the model misses every person, making those failures available for review. Choose a suitable `interval_seconds` for storage use. The default person-in-ROI capture mode is selected with `capture_without_person` set to false. The YOLO26m checkpoint supports the five PPE classes above.
+
+Export a versioned training dataset from the reviewer.
+
+```bash
+.venv/bin/python backend/tests/ppe_capture/finetune.py prepare \
+  --output backend/tests/ppe_capture/training/dataset_v1
+```
+
+The exporter copies plain images and freezes reviewed annotations, checksums, source revisions and timestamps. The five exported classes are helmet, no-helmet, no-vest, person and vest, in that order. Earlier footwear annotations are outside this training task. Every visible target object needs a reviewed box, since omitted targets can be learned as background.
+
+By default, whole camera/UTC-day groups are assigned to training or validation using seed 42. Exact duplicate images are kept once, and conflicting labels for identical images require correction. The command prints per-class counts for every split. To reserve an independent test set, pass `--split-file /path/to/splits.json`, a JSON object mapping every printed group to `train`, `val` or `test`. For example, a group key is `camera_1/2026-11-25`. Keep similar frames from the same scene together. Review the proposed split for cameras viewing the same scene, and collect another recording day for a final test set.
+
+Inspect the training configuration, then run the same command with `--dry-run` removed.
+
+```bash
+.venv/bin/python backend/tests/ppe_capture/finetune.py train \
+  --dataset backend/tests/ppe_capture/training/dataset_v1 \
+  --output backend/tests/ppe_capture/training/run_v1 \
+  --device cpu --dry-run
+```
+
+Training defaults to 50 epochs, early stopping after ten validation checks without improvement, image size 960, batch size two and AdamW with an initial learning rate of 0.0001. A CUDA GPU can use `--device 0` and a suitable `--batch`. Use `--device mps` when the installed PyTorch build reports Apple GPU support. The script checks exported image, label and class-configuration integrity before training.
+
+`--imgsz` can select another positive multiple of 32. `--freeze` freezes that many initial layers for an adaptation run. Publisher class aliases are normalized before Ultralytics transfers class-specific weights.
+
+Assistant visual annotations can be retained as drafts with `annotation_origin` set to `assistant_visual_review`. Include these explicitly with `prepare --include-assistant` for a provisional experiment. Their origin and draft status are retained in the frozen manifest, and evaluation reports identify assistant-labelled test images. Model-generated draft boxes have their own origin and require review before inclusion.
+
+Export the best candidate and compare it with the original on the frozen test set.
+
+```bash
+.venv/bin/python backend/tests/ppe_capture/finetune.py export \
+  --checkpoint backend/tests/ppe_capture/training/run_v1/weights/best.pt \
+  --output backend/tests/ppe_capture/training/run_v1/candidate.onnx
+.venv/bin/python backend/tests/ppe_capture/finetune.py compare \
+  --dataset backend/tests/ppe_capture/training/dataset_v1 \
+  --model backend/tests/ppe_capture/training/run_v1/candidate.onnx \
+  --split test \
+  --output backend/tests/ppe_capture/training/run_v1/test_report
+```
+
+If the dataset currently has only training and validation groups, `--split val` provides a development comparison. Its scores were involved in model selection. The comparison saves precision, recall, F1, explained charts and CPU latency for both models. Review person recall and both missing-PPE classes alongside correct helmet and vest detections.
+
+After evaluating a candidate, set `PPE_MODEL` to its absolute ONNX path when starting the backend. Keep the previous path for rollback. The five-class candidate supplies PPE and person predictions. Vehicle rules use the existing property detector when the selected checkpoint lacks vehicle classes.
+
+### Confidence calibration for a fine-tuned checkpoint
+
+Fine-tuning changes score distributions. Check the app's operating thresholds as well as raw detection metrics before choosing production weights. Run the following on validation images and keep the resulting policy frozen for later-frame assessment.
+
+```bash
+.venv/bin/python backend/tests/ppe_capture/calibrate.py infer \
+  --dataset backend/tests/ppe_capture/training/dataset_v1 \
+  --model backend/tests/ppe_capture/training/run_v1/candidate.onnx \
+  --split val --output backend/tests/ppe_capture/training/run_v1/validation_predictions.json
+.venv/bin/python backend/tests/ppe_capture/calibrate.py calibrate \
+  --dataset backend/tests/ppe_capture/training/dataset_v1 \
+  --predictions backend/tests/ppe_capture/training/run_v1/validation_predictions.json \
+  --output backend/tests/ppe_capture/training/run_v1/validation_policy.json
+```
+
+Calibration requires human-reviewed validation labels and refuses test-split predictions. The policy records model and dataset checksums, per-class threshold curves, box metrics, and a full-image single-frame diagnostic using the app's person/PPE association. Person thresholds optimize F2 to emphasize recall. Equipment thresholds optimize F1. Person and missing-PPE selections prefer precision of at least 0.75 when validation supports it. Classes with fewer than five labels or no correct predictions retain defaults. The chart explains the metrics.
+
+For deployment, merge the selected policy's `rule_thresholds` into the ONNX model's adjacent JSON metadata file, with `sha256` matching those exact weights. For example, `candidate.onnx` reads `candidate.json`. The app rejects a calibration whose checksum differs. Without a calibration, existing thresholds apply. PPE-specific person thresholds do not change intrusion or vehicle rule thresholds. Restart monitoring after switching weights or calibration.
+
+The association diagnostic uses the same geometric links for human and predicted boxes. Ambiguous or unlabelled equipment remains unknown and is counted separately. It does not measure final alerts, which also depend on ROI placement, tracking and three consecutive samples. Human-reviewed annotations retain their initial proposal origin in provenance. A reviewed assistant/model proposal is treated as human-reviewed, while a draft is identified as pending verification.
+
+## Crop and tile comparison
+
+Run an offline comparison on the same reviewed images.
+
+```bash
+.venv/bin/python backend/tests/ppe_capture/crop_experiment.py --limit 12
+```
+
+Omit `--limit` to evaluate all reviewed images. Limited pilots prioritize rare missing-PPE examples and spread the remaining samples across the dataset. Each method starts with a full-frame pass. The person method adds up to four crops, prioritizing small workers and padding each box by 20%. The tile method adds 960-pixel windows with 20% overlap. Both restore predictions to original-image coordinates and suppress duplicate boxes per class. Reports include false positives as well as recall because extra crops can also introduce incorrect detections.
+
+Results go to `evaluation/experiments/crops_<timestamp>/report.html`. The experiment uses the live model's decoder and leaves the live inference cadence under the worker's existing settings. Extra passes can exceed the five-second CPU budget and should be selected using measured recall, precision and latency.

@@ -62,7 +62,9 @@ class CameraWorker:
             sample_interval = LIVE_DETECTION_INTERVAL if live_detection else PLAYBACK_INTERVAL
             gate = AlertGate()
             settings = getattr(self.camera, 'event_settings', {})
-            rules = CameraRules(self.camera.detection_types, settings, sample_interval=sample_interval)
+            ppe_thresholds = getattr(detector, 'ppe_thresholds', None)
+            rules = CameraRules(self.camera.detection_types, settings, sample_interval=sample_interval,
+                                ppe_thresholds=ppe_thresholds)
             zone_signature = None
             recorded_clip_events = set()
             started = time.monotonic()
@@ -83,7 +85,8 @@ class CameraWorker:
                         break
                     source.rewind()
                     detector.reset_tracks()
-                    rules = CameraRules(self.camera.detection_types, settings, sample_interval=sample_interval)
+                    rules = CameraRules(self.camera.detection_types, settings, sample_interval=sample_interval,
+                                        ppe_thresholds=ppe_thresholds)
                     zone_signature = None
                     gate = AlertGate()
                     started, next_sample = time.monotonic(), 0

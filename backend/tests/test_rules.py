@@ -41,6 +41,29 @@ def test_missing_safety_vest_only_fires_in_enabled_roi():
     assert rules.evaluate([person, missing], [property_zone(2, [])], .4) == []
 
 
+def test_crowded_workers_each_receive_their_own_missing_helmet():
+    zone = property_zone(1, ['hardhat'])
+    people = [
+        {'label': 'person', 'track_id': 1, 'box': [.12, .12, .52, .95], 'confidence': .9},
+        {'label': 'person', 'track_id': 2, 'box': [.3, .14, .7, .95], 'confidence': .9},
+    ]
+    heads = [
+        {'label': 'no-hardhat', 'box': [.24, .15, .36, .23], 'confidence': .9},
+        {'label': 'no-hardhat', 'box': [.44, .16, .56, .25], 'confidence': .9},
+    ]
+    findings = PPERule().evaluate(people + heads, [zone], {'hardhat'})
+    assert [(f.track_id, f.evidence) for f in findings] == [(1, [heads[0]]), (2, [heads[1]])]
+
+
+def test_weak_overlapping_person_does_not_veto_a_clear_worker():
+    zone = property_zone(1, ['hardhat'])
+    person = {'label': 'person', 'track_id': 1, 'box': [.2, .2, .6, .8], 'confidence': .9}
+    weak = {**person, 'track_id': 2, 'confidence': .3}
+    head = {'label': 'no-hardhat', 'box': [.3, .2, .5, .3], 'confidence': .9}
+    findings = PPERule().evaluate([person, weak, head], [zone], {'hardhat'})
+    assert [f.track_id for f in findings] == [1]
+    assert weak['helmet_status'] == 'uncertain'
+
 def test_confirmation_dedup_and_reentry():
     gate = AlertGate()
     f = Finding('hardhat', 1, .9, 1, 'A')

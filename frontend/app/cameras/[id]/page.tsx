@@ -14,6 +14,7 @@ import {
 } from "../../lib";
 import { FrameImage, Icon, IncidentFeed, Problem, Status } from "../../ui";
 import { ZoneOverlay } from "../../zone-editor";
+import { CollisionStatus } from "../../collision-status";
 
 export default function CameraMonitor() {
   const { id } = useParams<{ id: string }>();
@@ -195,6 +196,12 @@ function Monitor({ id }: { id: string }) {
           <span>Video {sourceTime(frame?.video_seconds || 0)}</span>
         </div>
       </section>
+      {camera?.detection_types.includes("collision") && (
+        <section className="panel settings-card">
+          <h2>Collision risk detection · review only</h2>
+          <CollisionStatus cameraId={camera.id} showPreview />
+        </section>
+      )}
       <section className="panel">
         <div className="panel-heading">
           <h2>Recent detections</h2>

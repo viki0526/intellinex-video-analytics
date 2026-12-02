@@ -4,6 +4,7 @@
   "interval_seconds": 5,
   "confidence": 0.25,
   "person_confidence": 0.35,
+  "capture_without_person": false,
   "cameras": [
     {
       "id": "camera_1",

@@ -11,6 +11,7 @@ export const RULE_NAMES = {
   tripwire_vehicle: "Tripwire crossing — vehicle",
   hardhat: "Missing hard hat",
   safety_vest: "Missing safety vest",
+  collision: "Collision risk detection",
 } as const;
 export type Rule = keyof typeof RULE_NAMES;
 export const RULES = Object.keys(RULE_NAMES) as Rule[];
@@ -23,13 +24,19 @@ export type EventSetting = {
   threshold?: number;
   duration_seconds?: number;
 };
+export type ZoneKind = "roi" | "tripwire" | "ground_roi";
 export type Zone = {
   id?: number;
   name: string;
   points: Point[];
   detection_types: Rule[];
-  kind?: "roi" | "tripwire";
+  kind?: ZoneKind;
 };
+export function acceptsRule(zone: Pick<Zone, "kind">, rule: string) {
+  if (rule === "collision" || zone.kind === "ground_roi")
+    return rule === "collision" && zone.kind === "ground_roi";
+  return (zone.kind === "tripwire") === rule.startsWith("tripwire_");
+}
 export type Camera = {
   id: number;
   name: string;

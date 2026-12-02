@@ -156,6 +156,8 @@ def plot_report(report, output_dir):
     image_word = 'image' if reviewed_count == 1 else 'images'
     title = (f"{reviewed_count} reviewed {image_word} · "
              f"confidence ≥ {report['thresholds']['confidence']:g} · IoU ≥ {report['thresholds']['iou']:g}")
+    if report.get('annotation_source'):
+        title += '\n' + report['annotation_source']
     plt.rcParams.update({'font.family': 'DejaVu Sans', 'font.size': 10, 'axes.spines.top': False,
                          'axes.spines.right': False, 'savefig.facecolor': 'white'})
 

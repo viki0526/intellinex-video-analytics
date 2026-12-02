@@ -201,11 +201,13 @@ def test_continuous_recording_saves_snapshot_pairs_and_reviews(tmp_path, monkeyp
     observed = []
     loops = []
     kinds = ['hardhat', 'safety_vest']
-    helmet = {'label': 'no-hardhat', 'box': [.4, .12, .65, .25], 'confidence': .96}
-    vest = {'label': 'no-safety vest', 'box': [.36, .41, .57, .54], 'confidence': .94}
+    helmet = {'label': 'no-hardhat', 'box': [.4, .12, .65, .25], 'confidence': .46}
+    vest = {'label': 'no-safety vest', 'box': [.36, .41, .57, .54], 'confidence': .44}
     stray = {**helmet, 'box': [.84, .12, .95, .25]}
 
     class EvidenceDetector:
+        ppe_thresholds = {'person': .3, 'no-helmet': .4, 'no-vest': .4}
+
         def __init__(self, detection_types, *, live):
             assert detection_types == kinds
             assert not live
@@ -215,7 +217,7 @@ def test_continuous_recording_saves_snapshot_pairs_and_reviews(tmp_path, monkeyp
             missing = frame.mean() > 100
             observed.append(missing)
             return [
-                {'label': 'person', 'track_id': 1, 'box': [.25, .1, .75, .9], 'confidence': .95},
+                {'label': 'person', 'track_id': 1, 'box': [.25, .1, .75, .9], 'confidence': .35},
                 {**helmet, 'label': helmet['label'] if missing else 'hardhat', 'track_id': None},
                 {**vest, 'label': vest['label'] if missing else 'safety vest', 'track_id': None},
                 {**stray, 'track_id': None},

@@ -310,7 +310,7 @@
       $('yolo26mCoverage').hidden = !model;
       if (model) {
         const footwear = model.classes?.includes('shoes') && model.classes?.includes('no-shoes');
-        $('yolo26mCoverage').textContent = `YOLO26m classes · ${(model.classes || []).join(', ')}${footwear ? '' : ' · Footwear classes unsupported'}`;
+        $('yolo26mCoverage').textContent = `${model.name || 'YOLO26m'} · classes ${(model.classes || []).join(', ')}${footwear ? '' : ' · Footwear classes unsupported'}`;
       }
       const result = current?.yolo26m;
       $('showYolo26m').disabled = !result;

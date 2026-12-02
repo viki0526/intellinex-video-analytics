@@ -1,0 +1,4 @@
+-r requirements.txt
+ultralytics==8.4.216
+scipy==1.18.1
+lap==0.5.14

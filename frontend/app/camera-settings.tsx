@@ -5,15 +5,18 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import {
   Camera,
+  acceptsRule,
   EventSetting,
   request,
   Rule,
   RULE_NAMES,
   RULES,
   Zone,
+  ZoneKind,
 } from "./lib";
 import { FrameImage, Icon, Problem } from "./ui";
 import { ZoneEditor } from "./zone-editor";
+import { CollisionStatus } from "./collision-status";
 
 type EventSettings = Record<string, EventSetting>;
 type EventDefinition = {
@@ -26,6 +29,13 @@ type EventDefinition = {
   hint?: string;
 };
 const events: EventDefinition[] = [
+  {
+    key: "collision",
+    label: RULE_NAMES.collision,
+    supported: true,
+    icon: "camera",
+    hint: "Check for approaching vehicle–person and vehicle–vehicle paths in selected ground ROIs. Saves 10-second clips (5 seconds before and after). Review only: image motion cannot establish true 3D depth or physical distance.",
+  },
   {
     key: "hardhat",
     label: RULE_NAMES.hardhat,
@@ -117,15 +127,11 @@ const events: EventDefinition[] = [
 ];
 const tabs = [
   { id: "camera", name: "Camera & detection", icon: "camera" },
-  { id: "zones", name: "ROI & tripwire", icon: "zone" },
+  { id: "zones", name: "ROIs & tripwires", icon: "zone" },
   { id: "events", name: "Event detection", icon: "bell" },
   { id: "notifications", name: "Notifications", icon: "external" },
 ] as const;
 type Tab = (typeof tabs)[number]["id"];
-
-function acceptsRule(zone: Zone, rule: string) {
-  return (zone.kind === "tripwire") === rule.startsWith("tripwire_");
-}
 
 function eventDefaults(camera?: Camera): EventSettings {
   const defaults: EventSettings = {};
@@ -168,9 +174,17 @@ export function CameraSettings({ cameraId }: { cameraId?: number }) {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [expanded, setExpanded] = useState<string[]>([]);
+  const [zoneKind, setZoneKind] = useState<ZoneKind>("roi");
+  const [zoneRequest, setZoneRequest] = useState(0);
   const [deleting, setDeleting] = useState(false);
   const previewVersion = useRef(0);
   const enabledRules = RULES.filter((rule) => settings[rule]?.enabled);
+  useEffect(() => {
+    if (window.location.hash === "#collision") {
+      setTab("events");
+      setExpanded(["collision"]);
+    }
+  }, []);
   useEffect(() => {
     if (!cameraId) return;
     let active = true;
@@ -311,7 +325,7 @@ export function CameraSettings({ cameraId }: { cameraId?: number }) {
         (rule) => !zones.some((zone) => zone.detection_types.includes(rule)),
       );
       if (missing) {
-        const zoneType = missing.startsWith("tripwire_")
+        const zoneType = missing === "collision" ? "a ground ROI" : missing.startsWith("tripwire_")
           ? "a tripwire polygon"
           : "an ROI";
         if (zones.some((zone) => acceptsRule(zone, missing))) {
@@ -322,6 +336,8 @@ export function CameraSettings({ cameraId }: { cameraId?: number }) {
           );
         }
         setTab("zones");
+        setZoneKind(missing === "collision" ? "ground_roi" : missing.startsWith("tripwire_") ? "tripwire" : "roi");
+        setZoneRequest((current) => current + 1);
         throw new Error(`Add ${zoneType} for ${RULE_NAMES[missing]}.`);
       }
       const body = {
@@ -617,11 +633,13 @@ export function CameraSettings({ cameraId }: { cameraId?: number }) {
                 enabledRules={enabledRules}
                 onChange={setZones}
                 onDraftChange={setDrawing}
+                preferredKind={zoneKind}
+                selectionRequest={zoneRequest}
               />
             ) : (
               <div className="preview-empty">
                 <p>
-                  Load a camera snapshot to configure its ROIs and tripwires.
+                  Load a camera snapshot to configure its ROIs, ground ROIs and tripwires.
                 </p>
                 <button
                   className="btn primary"
@@ -741,6 +759,9 @@ export function CameraSettings({ cameraId }: { cameraId?: number }) {
                           {event.hint ||
                             "Configuration preview. Detection is available in a future release."}
                         </p>
+                        {event.key === "collision" && cameraId && (
+                          <CollisionStatus cameraId={cameraId} />
+                        )}
                         <div className="button-row">
                           {event.threshold !== undefined && (
                             <label className="field">
@@ -790,7 +811,7 @@ export function CameraSettings({ cameraId }: { cameraId?: number }) {
                         {event.supported && (
                           <fieldset className="event-zones">
                             <legend>
-                              {event.key.startsWith("tripwire_")
+                              {event.key === "collision" ? "Ground ROIs (road / ground surface only)" : event.key.startsWith("tripwire_")
                                 ? "Tripwire polygons"
                                 : "Monitoring ROIs"}
                             </legend>
@@ -816,15 +837,19 @@ export function CameraSettings({ cameraId }: { cameraId?: number }) {
                                   </label>
                                 ),
                             )}
-                            {!zones.some((zone) =>
+                            {(event.key === "collision" || !zones.some((zone) =>
                               acceptsRule(zone, event.key),
-                            ) && (
+                            )) && (
                               <button
                                 type="button"
                                 className="text-button"
-                                onClick={() => setTab("zones")}
+                                onClick={() => {
+                                  setZoneKind(event.key === "collision" ? "ground_roi" : event.key.startsWith("tripwire_") ? "tripwire" : "roi");
+                                  setZoneRequest((current) => current + 1);
+                                  setTab("zones");
+                                }}
                               >
-                                Add a zone in ROI &amp; tripwire →
+                                {event.key === "collision" ? "Draw a ground ROI →" : "Add a zone →"}
                               </button>
                             )}
                           </fieldset>

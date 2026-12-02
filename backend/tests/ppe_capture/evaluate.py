@@ -329,6 +329,8 @@ def write_report(report, dataset, charts, destination):
     figures = ''.join('<figure><img src="' + escape(name) + '" alt="' + escape(name.replace('_', ' ')) + '"></figure>'
                       for name in charts)
     summary = report['micro']
+    scope = escape(report.get('dataset_scope', 'Reviewed captures. Review every relevant object in each included image, '
+                              'including model misses. Nearby snapshots can show the same people and scene repeatedly.'))
     html = f'''<!doctype html><html lang="en"><meta charset="utf-8"><title>PPE evaluation</title>
 <style>body{{font:16px system-ui,sans-serif;color:#162338;background:#f5f7fa;max-width:1250px;margin:40px auto;padding:0 24px}}
 table{{border-collapse:collapse;width:100%;background:white}}td,th{{text-align:left;padding:10px;border-bottom:1px solid #d9e0e8}}
@@ -337,8 +339,7 @@ figure{{margin:28px 0}}img{{max-width:100%;background:white}}p{{line-height:1.6}
 {coverage['draft_images']} drafts and {coverage['excluded_images']} excluded images.</p>
 <p>Confidence threshold {report['thresholds']['confidence']:g}. Matching IoU threshold {report['thresholds']['iou']:g}.
 Micro precision {display(summary['precision'])}, recall {display(summary['recall'])}, F1 {display(summary['f1'])}.</p>
-<p>Scores describe the reviewed portion of these person-triggered captures. Review every relevant object in each included
-image, including model misses. Nearby snapshots can show the same people and scene repeatedly.</p>
+<p>{scope}</p>
 <div class="scroll"><table><thead><tr><th>Class</th>{''.join('<th>'+escape(c.replace('_',' '))+'</th>' for c in columns)}</tr></thead>
 <tbody>{rows}</tbody></table></div>{figures}<h2>Metric definitions</h2>{definitions}
 <p>Machine-readable results are saved beside this report in metrics.json, per_class.csv and per_image.csv.</p></html>'''

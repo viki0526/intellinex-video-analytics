@@ -72,11 +72,11 @@ def unique_types(values):
 
 
 DetectionType = Literal['intrusion', 'parking', 'hardhat', 'safety_vest', 'overcrowding', 'loitering',
-                        'away_from_post', 'tripwire_person', 'tripwire_vehicle']
-DetectionTypes = Annotated[list[DetectionType], Field(max_length=8), AfterValidator(unique_types)]
+                        'away_from_post', 'tripwire_person', 'tripwire_vehicle', 'collision']
+DetectionTypes = Annotated[list[DetectionType], Field(max_length=10), AfterValidator(unique_types)]
 EventType = Literal['intrusion', 'parking', 'hardhat', 'safety_vest', 'safety_shoes', 'overcrowding', 'loitering',
                     'away_from_post', 'tripwire_person', 'tripwire_vehicle', 'abandoned_object',
-                    'animal', 'tripwire_animal', 'fire_smoke', 'footfall', 'occupancy']
+                    'animal', 'tripwire_animal', 'fire_smoke', 'footfall', 'occupancy', 'collision']
 
 
 class EventSetting(BaseModel):
@@ -94,7 +94,7 @@ class ZoneInput(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     points: list[tuple[Coordinate, Coordinate]] = Field(min_length=3, max_length=64) # points of polygon roi
     detection_types: DetectionTypes | None = None
-    kind: Literal['roi', 'tripwire'] = 'roi'
+    kind: Literal['roi', 'tripwire', 'ground_roi'] = 'roi'
 
     @model_validator(mode='after')
     def valid_polygon(self):
@@ -168,6 +168,34 @@ def camera_info(camera, count):
             'location': camera.location, 'remark': camera.remark,
             'event_settings': camera.event_settings,
             'thumbnail_url': f'/api/cameras/{camera.id}/thumbnail'}
+
+
+def build_worker(camera):
+    if 'collision' in camera.detection_types:
+        from .collision_runtime import CollisionCameraWorker
+        return CollisionCameraWorker(camera)
+    return CameraWorker(camera)
+
+
+@app.get('/api/cameras/{camera_id}/collision')
+def camera_collision(camera_id: int):
+    from .collision_runtime import collision_status
+    with Session() as db:
+        camera = require_camera(db, camera_id)
+        return {**collision_status(camera_id), 'enabled': 'collision' in camera.detection_types}
+
+
+@app.get('/api/cameras/{camera_id}/collision/preview')
+def collision_preview(camera_id: int):
+    from .collision_runtime import profile_path, read_json
+    with Session() as db:
+        require_camera(db, camera_id)
+    profile = profile_path(camera_id)
+    config = read_json(profile)
+    image = profile.parent / config.get('output_dir', str(DATA / f'collision/s{camera_id}')) / 'annotated.jpg'
+    if not image.is_file():
+        raise HTTPException(404, 'Start collision monitoring to get a preview')
+    return Response(image.read_bytes(), media_type='image/jpeg', headers={'Cache-Control': 'no-store'})
 
 
 @app.get('/api/cameras')
@@ -264,7 +292,7 @@ def start(camera_id: int):
         previous = workers.get(camera_id)
         if previous and previous.thread.is_alive():
             raise HTTPException(409, 'Camera is already running or stopping')
-        worker = CameraWorker(camera)
+        worker = build_worker(camera)
         workers[camera_id] = worker
         worker.thread.start()
     return {'status': 'starting'}
@@ -294,7 +322,7 @@ def restart(camera_id: int):
     with worker_lock, Session() as db:
         camera = require_camera(db, camera_id)
         stop_worker(camera_id)
-        worker = CameraWorker(camera)
+        worker = build_worker(camera)
         workers[camera_id] = worker
         worker.thread.start()
     return {'status': 'starting'}
@@ -321,6 +349,12 @@ def zones(camera_id: int):
                 for zone in db.scalars(select(Zone).where(Zone.camera_id == camera_id).order_by(Zone.id))]
 
 
+def accepts_rule(kind, rule):
+    if rule == 'collision' or kind == 'ground_roi':
+        return rule == 'collision' and kind == 'ground_roi'
+    return rule.startswith('tripwire_') == (kind == 'tripwire')
+
+
 def replace_zones(db, camera, body):
     if len(body) > 20:
         raise HTTPException(422, 'Maximum 20 zones per camera')
@@ -328,6 +362,7 @@ def replace_zones(db, camera, body):
     supplied_ids = [zone.id for zone in body if zone.id is not None]
     if len(set(supplied_ids)) != len(supplied_ids) or any(key not in existing for key in supplied_ids):
         raise HTTPException(422, 'Zone IDs must be unique and belong to this camera')
+    collision_regions = 0
     for key, zone in existing.items():
         if key not in supplied_ids:
             db.delete(zone)
@@ -336,14 +371,29 @@ def replace_zones(db, camera, body):
         detection_types = zone.detection_types
         if detection_types is None:
             detection_types = entry.detection_types if zone.id is not None else [
-                kind for kind in camera.detection_types if kind.startswith('tripwire_') == (zone.kind == 'tripwire')]
+                rule for rule in camera.detection_types if accepts_rule(zone.kind, rule)]
         if not set(detection_types).issubset(camera.detection_types):
             raise HTTPException(422, 'Zone detection types must be enabled for this camera')
-        if any(kind.startswith('tripwire_') != (zone.kind == 'tripwire') for kind in detection_types):
-            raise HTTPException(422, 'Assign crossing events to tripwire polygons and other events to ROIs')
+        if any(not accepts_rule(zone.kind, rule) for rule in detection_types):
+            raise HTTPException(422, 'Assign collision detection to ground ROIs, crossing events to tripwires and other events to ROIs')
+        if 'collision' in detection_types:
+            from collision.image_risk import GroundArea
+            try:
+                GroundArea({'points': zone.points, 'reference_size': [960, 540]})
+            except ValueError as error:
+                raise HTTPException(422, str(error)) from error
+            collision_regions += 1
         entry.name, entry.points, entry.detection_types = zone.name, zone.points, detection_types
         entry.kind = zone.kind
         db.add(entry)
+    if 'collision' in camera.detection_types and not collision_regions:
+        raise HTTPException(422, 'Select at least one ground ROI for collision detection')
+
+
+def refresh_collision_zones(camera_id):
+    worker = workers.get(camera_id)
+    if worker and hasattr(worker, 'update_zones'):
+        worker.update_zones()
 
 
 @app.put('/api/cameras/{camera_id}/zones')
@@ -351,6 +401,7 @@ def save_zones(camera_id: int, body: list[ZoneInput]):
     with worker_lock, Session() as db:
         replace_zones(db, require_camera(db, camera_id), body)
         db.commit()
+        refresh_collision_zones(camera_id)
     return zones(camera_id)
 
 
@@ -381,10 +432,12 @@ def configure(camera_id: int, body: CameraConfiguration):
             stop_worker(camera.id)
         db.commit()
         if running and reload_worker:
-            workers[camera.id] = CameraWorker(camera)
+            workers[camera.id] = build_worker(camera)
             workers[camera.id].thread.start()
         elif source_changed:
             workers.pop(camera.id, None)
+        elif not reload_worker:
+            refresh_collision_zones(camera_id)
         return camera_info(camera, len(body.zones))
 
 
@@ -392,6 +445,8 @@ def validated_settings(settings, enabled):
     stored = {kind: value.model_dump() for kind, value in settings.items()}
     for kind, value in stored.items():
         value['enabled'] = kind in enabled
+        if kind == 'collision':
+            value.update(notify=False, popup=False, ai_analysis=False)
         if 'duration_seconds' not in settings[kind].model_fields_set:
             value['duration_seconds'] = {'parking': 10, 'overcrowding': 5}.get(kind, 30)
     return stored

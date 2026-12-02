@@ -75,6 +75,22 @@ def test_roi_boundary_and_each_person_membership():
     ]
 
 
+def test_unconditional_capture_keeps_frames_when_person_detection_misses(tmp_path, monkeypatch):
+    stop = threading.Event()
+    install_reader(monkeypatch, [(True, FRAME, 1)])
+
+    def detect(frame):
+        stop.set()
+        return []
+
+    capture.camera_loop(CAMERA, {**CONFIG, 'capture_without_person': True}, tmp_path,
+                        SimpleNamespace(detect=detect), threading.Lock(), stop)
+    path = next((tmp_path / CAMERA['id']).glob('*/labels.json'))
+    record = json.loads(path.read_text())
+    assert record['detections'] == record['roi_people'] == []
+    assert (path.parent / 'plain.jpg').is_file()
+    assert (path.parent / 'annotated.jpg').is_file()
+
 def test_pair_preserves_source_all_predictions_and_timestamps(tmp_path):
     labels = ['person', 'helmet', 'no-helmet', 'vest', 'no-vest', 'shoes', 'no-shoes']
     detections = [detection(label, index) for index, label in enumerate(labels)]
